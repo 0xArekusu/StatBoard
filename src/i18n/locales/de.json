@@ -50,7 +50,8 @@
       "testSentry": "Sentry-Test",
       "switchClub": "Verein wechseln",
       "deleteAccount": "Konto löschen",
-      "deletingAccount": "Wird gelöscht..."
+      "deletingAccount": "Wird gelöscht...",
+      "followUs": "Folgen Sie uns"
     },
     "clubSwitcher": {
       "title": "Verein wechseln",
@@ -93,6 +94,13 @@
     },
     "errors": {
       "loadFailed": "Die Dashboard-Daten konnten nicht geladen werden. Überprüfe deine Verbindung und versuche es erneut."
+    },
+    "socialLinks": {
+      "title": "Folgen Sie uns",
+      "message": "Coach Assistant in den sozialen Netzwerken",
+      "facebook": "Facebook",
+      "instagram": "Instagram",
+      "tiktok": "TikTok"
     }
   },
   "splashScreen": {

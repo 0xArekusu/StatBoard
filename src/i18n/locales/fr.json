@@ -50,7 +50,8 @@
       "testSentry": "Test Sentry",
       "switchClub": "Changer de club",
       "deleteAccount": "Supprimer mon compte",
-      "deletingAccount": "Suppression..."
+      "deletingAccount": "Suppression...",
+      "followUs": "Suivez-nous"
     },
     "clubSwitcher": {
       "title": "Changer de club",
@@ -93,6 +94,13 @@
     },
     "errors": {
       "loadFailed": "Impossible de charger les données du tableau de bord. Vérifiez votre connexion et réessayez."
+    },
+    "socialLinks": {
+      "title": "Suivez-nous",
+      "message": "Retrouvez Coach Assistant sur les réseaux sociaux",
+      "facebook": "Facebook",
+      "instagram": "Instagram",
+      "tiktok": "TikTok"
     }
   },
   "splashScreen": {
