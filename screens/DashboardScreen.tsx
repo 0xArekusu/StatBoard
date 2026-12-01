@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useTranslation } from "react-i18next";
 import { INTL_LOCALES, SupportedLanguage } from "../src/i18n";
@@ -104,6 +105,7 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
   const { t, i18n } = useTranslation();
   const { colors, isDark, setThemeMode } = useTheme();
   const { isCompact, sp, font } = useResponsive();
+  const insets = useSafeAreaInsets();
   const { user, signOut, deleteAccount } = useAuth();
   const posthog = usePostHog();
   const { currentClub, allClubs, setCurrentClub: setGlobalCurrentClub, activeTeamId, setActiveTeamId } = useClub();
@@ -1008,6 +1010,8 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
               {
                 backgroundColor: colors.surface,
                 borderColor: colors.border,
+                // Keeps the last network clear of the home indicator.
+                paddingBottom: insets.bottom + sp.md,
               },
             ]}
           >
@@ -1039,7 +1043,13 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
                   size={22}
                   color={colors.text.primary}
                 />
-                <Text style={[styles.profileMenuItemText, { color: colors.text.primary }]}>
+                <Text
+                  style={[
+                    styles.profileMenuItemText,
+                    styles.socialLinkLabel,
+                    { color: colors.text.primary },
+                  ]}
+                >
                   {t(`dashboard.socialLinks.${network.key}`)}
                 </Text>
                 <MaterialCommunityIcons
@@ -1609,6 +1619,10 @@ const styles = StyleSheet.create({
   profileMenuSeparator: {
     height: 1,
     marginHorizontal: 16,
+  },
+  // Pushes the "open in new" icon to the right edge, aligned across networks.
+  socialLinkLabel: {
+    flex: 1,
   },
   socialLinksMessage: {
     paddingHorizontal: 24,
