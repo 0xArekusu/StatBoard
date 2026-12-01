@@ -10,6 +10,7 @@ import {
   BackHandler,
   Alert,
   Modal,
+  Linking,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -28,6 +29,7 @@ import { Match, MatchStatus } from "../src/models/types";
 import { Team, TeamStatus } from "../models/Team";
 import { supabase } from "../src/config/supabase";
 import JerseyIconSimple from "../components/icons/JerseySimpleIcon";
+import { SOCIAL_LINKS } from "../constants/socialLinks";
 import { BannerAdView } from "../components/ads/BannerAdView";
 
 /**
@@ -732,6 +734,26 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
   };
 
   /**
+   * Ouvre les comptes officiels. L'app n'exposait aucun lien vers les reseaux :
+   * un utilisateur n'avait donc aucun moyen de decouvrir les comptes depuis
+   * l'application. On garde trois boutons au maximum, car Alert en accepte
+   * trois sous Android.
+   */
+  const handleOpenSocialLinks = () => {
+    setShowProfileMenu(false);
+    const open = (url: string) => {
+      Linking.openURL(url).catch((error) => {
+        logWarn("DashboardScreen", "Unable to open social link", { url, error });
+      });
+    };
+    Alert.alert(t("dashboard.socialLinks.title"), t("dashboard.socialLinks.message"), [
+      { text: t("dashboard.socialLinks.facebook"), onPress: () => open(SOCIAL_LINKS.facebook) },
+      { text: t("dashboard.socialLinks.instagram"), onPress: () => open(SOCIAL_LINKS.instagram) },
+      { text: t("common.cancel"), style: "cancel" },
+    ]);
+  };
+
+  /**
    * Switches to a different club
    */
   const handleSwitchClub = async (clubId: string) => {
@@ -928,6 +950,21 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
                   </Text>
                 </TouchableOpacity>
               )}
+
+              <View style={[styles.profileMenuSeparator, { backgroundColor: colors.border }]} />
+              <TouchableOpacity
+                style={styles.profileMenuItem}
+                onPress={handleOpenSocialLinks}
+              >
+                <MaterialCommunityIcons
+                  name="share-variant-outline"
+                  size={20}
+                  color={colors.text.primary}
+                />
+                <Text style={[styles.profileMenuItemText, { color: colors.text.primary }]}>
+                  {t("dashboard.profileMenu.followUs")}
+                </Text>
+              </TouchableOpacity>
 
               {!isGuest && (
                 <>

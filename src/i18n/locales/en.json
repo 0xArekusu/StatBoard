@@ -50,7 +50,8 @@
       "testSentry": "Test Sentry",
       "switchClub": "Switch club",
       "deleteAccount": "Delete my account",
-      "deletingAccount": "Deleting..."
+      "deletingAccount": "Deleting...",
+      "followUs": "Follow us"
     },
     "clubSwitcher": {
       "title": "Switch club",
@@ -93,6 +94,12 @@
     },
     "errors": {
       "loadFailed": "Unable to load dashboard data. Check your connection and try again."
+    },
+    "socialLinks": {
+      "title": "Follow us",
+      "message": "Find Coach Assistant on social media",
+      "facebook": "Facebook",
+      "instagram": "Instagram"
     }
   },
   "splashScreen": {
