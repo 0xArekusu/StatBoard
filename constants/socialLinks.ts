@@ -1,16 +1,30 @@
 /**
  * Comptes officiels de Coach Assistant.
  *
- * Verifies le 30/11/2026 via l'API Meta : la page Facebook renvoie bien
- * `link: https://www.facebook.com/948742711659415` et le compte Instagram
- * `username: coachassistantbasketball`.
+ * Verifies le 30/11/2026 : la page Facebook renvoie
+ * `link: https://www.facebook.com/948742711659415` via l'API Meta, le compte
+ * Instagram renvoie `username: coachassistantbasketball`, et le compte TikTok a
+ * ete fourni par le proprietaire.
  *
- * LinkedIn n'est pas encore liste : son URL publique de profil n'est pas
- * exposee par l'API OIDC, il faut la fournir manuellement.
+ * Tableau plutot qu'objet : l'ordre d'affichage dans le panneau est explicite.
  */
-export const SOCIAL_LINKS = {
-  facebook: "https://www.facebook.com/948742711659415",
-  instagram: "https://www.instagram.com/coachassistantbasketball",
-} as const;
+export const SOCIAL_LINKS = [
+  {
+    key: "facebook",
+    url: "https://www.facebook.com/948742711659415",
+    icon: "facebook",
+  },
+  {
+    key: "instagram",
+    url: "https://www.instagram.com/coachassistantbasketball",
+    icon: "instagram",
+  },
+  {
+    key: "tiktok",
+    url: "https://www.tiktok.com/@coachassistantbasketball",
+    // MaterialCommunityIcons n'a pas d'icone TikTok (marque deposee).
+    icon: "music-note",
+  },
+] as const;
 
-export type SocialNetwork = keyof typeof SOCIAL_LINKS;
+export type SocialLink = (typeof SOCIAL_LINKS)[number];

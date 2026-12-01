@@ -120,6 +120,7 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showGuestWelcome, setShowGuestWelcome] = useState(false);
   const [showClubSwitcher, setShowClubSwitcher] = useState(false);
+  const [showSocialLinks, setShowSocialLinks] = useState(false);
   const [showTeamSwitcher, setShowTeamSwitcher] = useState(false);
   const [showMatchLimitModal, setShowMatchLimitModal] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
@@ -734,23 +735,24 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
   };
 
   /**
-   * Ouvre les comptes officiels. L'app n'exposait aucun lien vers les reseaux :
-   * un utilisateur n'avait donc aucun moyen de decouvrir les comptes depuis
-   * l'application. On garde trois boutons au maximum, car Alert en accepte
-   * trois sous Android.
+   * Ouvre le panneau des comptes officiels. L'app n'exposait aucun lien vers les
+   * reseaux : un utilisateur n'avait donc aucun moyen de decouvrir les comptes
+   * depuis l'application. Un panneau plutot qu'une Alert, car Alert est limite a
+   * trois boutons sous Android et il y a trois reseaux plus la fermeture.
    */
   const handleOpenSocialLinks = () => {
     setShowProfileMenu(false);
-    const open = (url: string) => {
-      Linking.openURL(url).catch((error) => {
-        logWarn("DashboardScreen", "Unable to open social link", { url, error });
-      });
-    };
-    Alert.alert(t("dashboard.socialLinks.title"), t("dashboard.socialLinks.message"), [
-      { text: t("dashboard.socialLinks.facebook"), onPress: () => open(SOCIAL_LINKS.facebook) },
-      { text: t("dashboard.socialLinks.instagram"), onPress: () => open(SOCIAL_LINKS.instagram) },
-      { text: t("common.cancel"), style: "cancel" },
-    ]);
+    setShowSocialLinks(true);
+  };
+
+  const handleOpenSocialLink = async (url: string) => {
+    setShowSocialLinks(false);
+    try {
+      await Linking.openURL(url);
+    } catch (error) {
+      // Un lien casse ne doit pas faire planter le menu.
+      logWarn("DashboardScreen", "Unable to open social link", { url, error });
+    }
   };
 
   /**
@@ -990,6 +992,65 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
             </View>
           </View>
         </TouchableOpacity>
+      </Modal>
+
+      {/* Social Links Modal */}
+      <Modal
+        visible={showSocialLinks}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setShowSocialLinks(false)}
+      >
+        <View style={styles.clubSwitcherOverlay}>
+          <View
+            style={[
+              styles.clubSwitcherContainer,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <View style={styles.clubSwitcherHeader}>
+              <Text style={[styles.clubSwitcherTitle, { color: colors.text.primary }]}>
+                {t("dashboard.socialLinks.title")}
+              </Text>
+              <TouchableOpacity onPress={() => setShowSocialLinks(false)}>
+                <MaterialCommunityIcons
+                  name="close"
+                  size={24}
+                  color={colors.text.secondary}
+                />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={[styles.socialLinksMessage, { color: colors.text.secondary }]}>
+              {t("dashboard.socialLinks.message")}
+            </Text>
+
+            {SOCIAL_LINKS.map((network) => (
+              <TouchableOpacity
+                key={network.key}
+                style={styles.profileMenuItem}
+                onPress={() => handleOpenSocialLink(network.url)}
+              >
+                <MaterialCommunityIcons
+                  name={network.icon}
+                  size={22}
+                  color={colors.text.primary}
+                />
+                <Text style={[styles.profileMenuItemText, { color: colors.text.primary }]}>
+                  {t(`dashboard.socialLinks.${network.key}`)}
+                </Text>
+                <MaterialCommunityIcons
+                  name="open-in-new"
+                  size={16}
+                  color={colors.text.secondary}
+                />
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
       </Modal>
 
       {/* Club Switcher Modal */}
@@ -1548,6 +1609,13 @@ const styles = StyleSheet.create({
   profileMenuSeparator: {
     height: 1,
     marginHorizontal: 16,
+  },
+  socialLinksMessage: {
+    paddingHorizontal: 24,
+    paddingTop: 16,
+    paddingBottom: 8,
+    fontSize: 14,
+    lineHeight: 20,
   },
   clubSwitcherOverlay: {
     flex: 1,
