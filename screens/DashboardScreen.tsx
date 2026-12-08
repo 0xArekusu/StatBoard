@@ -10,9 +10,11 @@ import {
   BackHandler,
   Alert,
   Modal,
+  Linking,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useTranslation } from "react-i18next";
 import { INTL_LOCALES, SupportedLanguage } from "../src/i18n";
@@ -28,6 +30,7 @@ import { Match, MatchStatus } from "../src/models/types";
 import { Team, TeamStatus } from "../models/Team";
 import { supabase } from "../src/config/supabase";
 import JerseyIconSimple from "../components/icons/JerseySimpleIcon";
+import { SOCIAL_LINKS } from "../constants/socialLinks";
 import { BannerAdView } from "../components/ads/BannerAdView";
 
 /**
@@ -102,6 +105,7 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
   const { t, i18n } = useTranslation();
   const { colors, isDark, setThemeMode } = useTheme();
   const { isCompact, sp, font } = useResponsive();
+  const insets = useSafeAreaInsets();
   const { user, signOut, deleteAccount } = useAuth();
   const posthog = usePostHog();
   const { currentClub, allClubs, setCurrentClub: setGlobalCurrentClub, activeTeamId, setActiveTeamId } = useClub();
@@ -118,6 +122,7 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showGuestWelcome, setShowGuestWelcome] = useState(false);
   const [showClubSwitcher, setShowClubSwitcher] = useState(false);
+  const [showSocialLinks, setShowSocialLinks] = useState(false);
   const [showTeamSwitcher, setShowTeamSwitcher] = useState(false);
   const [showMatchLimitModal, setShowMatchLimitModal] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
@@ -732,6 +737,27 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
   };
 
   /**
+   * Ouvre le panneau des comptes officiels. L'app n'exposait aucun lien vers les
+   * reseaux : un utilisateur n'avait donc aucun moyen de decouvrir les comptes
+   * depuis l'application. Un panneau plutot qu'une Alert, car Alert est limite a
+   * trois boutons sous Android et il y a trois reseaux plus la fermeture.
+   */
+  const handleOpenSocialLinks = () => {
+    setShowProfileMenu(false);
+    setShowSocialLinks(true);
+  };
+
+  const handleOpenSocialLink = async (url: string) => {
+    setShowSocialLinks(false);
+    try {
+      await Linking.openURL(url);
+    } catch (error) {
+      // Un lien casse ne doit pas faire planter le menu.
+      logWarn("DashboardScreen", "Unable to open social link", { url, error });
+    }
+  };
+
+  /**
    * Switches to a different club
    */
   const handleSwitchClub = async (clubId: string) => {
@@ -929,6 +955,21 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
                 </TouchableOpacity>
               )}
 
+              <View style={[styles.profileMenuSeparator, { backgroundColor: colors.border }]} />
+              <TouchableOpacity
+                style={styles.profileMenuItem}
+                onPress={handleOpenSocialLinks}
+              >
+                <MaterialCommunityIcons
+                  name="share-variant-outline"
+                  size={20}
+                  color={colors.text.primary}
+                />
+                <Text style={[styles.profileMenuItemText, { color: colors.text.primary }]}>
+                  {t("dashboard.profileMenu.followUs")}
+                </Text>
+              </TouchableOpacity>
+
               {!isGuest && (
                 <>
                   <View style={[styles.profileMenuSeparator, { backgroundColor: colors.border }]} />
@@ -953,6 +994,73 @@ export default function DashboardScreen({ navigation }: DashboardScreenProps) {
             </View>
           </View>
         </TouchableOpacity>
+      </Modal>
+
+      {/* Social Links Modal */}
+      <Modal
+        visible={showSocialLinks}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setShowSocialLinks(false)}
+      >
+        <View style={styles.clubSwitcherOverlay}>
+          <View
+            style={[
+              styles.clubSwitcherContainer,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                // Keeps the last network clear of the home indicator.
+                paddingBottom: insets.bottom + sp.md,
+              },
+            ]}
+          >
+            <View style={styles.clubSwitcherHeader}>
+              <Text style={[styles.clubSwitcherTitle, { color: colors.text.primary }]}>
+                {t("dashboard.socialLinks.title")}
+              </Text>
+              <TouchableOpacity onPress={() => setShowSocialLinks(false)}>
+                <MaterialCommunityIcons
+                  name="close"
+                  size={24}
+                  color={colors.text.secondary}
+                />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={[styles.socialLinksMessage, { color: colors.text.secondary }]}>
+              {t("dashboard.socialLinks.message")}
+            </Text>
+
+            {SOCIAL_LINKS.map((network) => (
+              <TouchableOpacity
+                key={network.key}
+                style={styles.profileMenuItem}
+                onPress={() => handleOpenSocialLink(network.url)}
+              >
+                <MaterialCommunityIcons
+                  name={network.icon}
+                  size={22}
+                  color={colors.text.primary}
+                />
+                <Text
+                  style={[
+                    styles.profileMenuItemText,
+                    styles.socialLinkLabel,
+                    { color: colors.text.primary },
+                  ]}
+                >
+                  {t(`dashboard.socialLinks.${network.key}`)}
+                </Text>
+                <MaterialCommunityIcons
+                  name="open-in-new"
+                  size={16}
+                  color={colors.text.secondary}
+                />
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
       </Modal>
 
       {/* Club Switcher Modal */}
@@ -1511,6 +1619,17 @@ const styles = StyleSheet.create({
   profileMenuSeparator: {
     height: 1,
     marginHorizontal: 16,
+  },
+  // Pushes the "open in new" icon to the right edge, aligned across networks.
+  socialLinkLabel: {
+    flex: 1,
+  },
+  socialLinksMessage: {
+    paddingHorizontal: 24,
+    paddingTop: 16,
+    paddingBottom: 8,
+    fontSize: 14,
+    lineHeight: 20,
   },
   clubSwitcherOverlay: {
     flex: 1,

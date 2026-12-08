@@ -2,7 +2,99 @@ import {
   calculateEfficiency,
   calculateEfficiencyFromDB,
   calculatePlusMinus,
+  calculatePlayingTime,
+  accumulateShot,
+  ShotStats,
+  hasSubstitutionTracking,
 } from "../../src/utils/statsCalculator";
+
+// ─── hasSubstitutionTracking ──────────────────────────────────────────────────
+
+describe("hasSubstitutionTracking", () => {
+  it("false quand aucune action n'est une substitution", () => {
+    expect(
+      hasSubstitutionTracking([
+        { action_type: "shot" },
+        { action_type: "rebound" },
+        { action_type: "foul" },
+      ])
+    ).toBe(false);
+  });
+
+  it("false sur une liste vide", () => {
+    expect(hasSubstitutionTracking([])).toBe(false);
+  });
+
+  it("true dès qu'une substitution est présente", () => {
+    expect(
+      hasSubstitutionTracking([{ action_type: "shot" }, { action_type: "substitution" }])
+    ).toBe(true);
+  });
+
+  it("accepte le champ 'type' du format app et la casse DB", () => {
+    expect(hasSubstitutionTracking([{ type: "SUBSTITUTION" }])).toBe(true);
+  });
+
+  it("ne plante pas si le type est absent", () => {
+    expect(() => hasSubstitutionTracking([{}, { action_type: undefined }])).not.toThrow();
+  });
+});
+
+// ─── accumulateShot ───────────────────────────────────────────────────────────
+
+describe("accumulateShot", () => {
+  const emptyShotStats = (): ShotStats => ({
+    pts: 0,
+    ftm: 0,
+    fta: 0,
+    fg2m: 0,
+    fg2a: 0,
+    fg3m: 0,
+    fg3a: 0,
+    fgm: 0,
+    fga: 0,
+  });
+
+  it("n'compte pas un lancer franc réussi dans les tirs", () => {
+    const s = emptyShotStats();
+    accumulateShot(s, 1, true);
+    expect(s).toMatchObject({ ftm: 1, fta: 1, fgm: 0, fga: 0, pts: 1 });
+  });
+
+  it("n'compte pas un lancer franc raté dans les tirs", () => {
+    const s = emptyShotStats();
+    accumulateShot(s, 1, false);
+    expect(s).toMatchObject({ ftm: 0, fta: 1, fgm: 0, fga: 0, pts: 0 });
+  });
+
+  it("compte un 2 points réussi dans fgm et fg2m", () => {
+    const s = emptyShotStats();
+    accumulateShot(s, 2, true);
+    expect(s).toMatchObject({ fgm: 1, fga: 1, fg2m: 1, fg2a: 1, pts: 2 });
+  });
+
+  it("compte un 3 points raté dans fga et fg3a seulement", () => {
+    const s = emptyShotStats();
+    accumulateShot(s, 3, false);
+    expect(s).toMatchObject({ fgm: 0, fga: 1, fg3m: 0, fg3a: 1, pts: 0 });
+  });
+
+  it("garantit fgm = fg2m + fg3m et fga = fg2a + fg3a (invariant FIBA)", () => {
+    // Ligne de Kays HAGGUI : 9/12 à 2pts, 3/10 à 3pts, 6/8 aux LF
+    const s = emptyShotStats();
+    for (let i = 0; i < 9; i++) accumulateShot(s, 2, true);
+    for (let i = 0; i < 3; i++) accumulateShot(s, 2, false);
+    for (let i = 0; i < 3; i++) accumulateShot(s, 3, true);
+    for (let i = 0; i < 7; i++) accumulateShot(s, 3, false);
+    for (let i = 0; i < 6; i++) accumulateShot(s, 1, true);
+    for (let i = 0; i < 2; i++) accumulateShot(s, 1, false);
+
+    expect(s.fgm).toBe(s.fg2m + s.fg3m);
+    expect(s.fga).toBe(s.fg2a + s.fg3a);
+    expect(s).toMatchObject({ fgm: 12, fga: 22, ftm: 6, fta: 8 });
+    expect(s.pts).toBe(9 * 2 + 3 * 3 + 6);
+  });
+});
 
 // ─── calculateEfficiency ──────────────────────────────────────────────────────
 
@@ -379,5 +471,157 @@ describe("calculatePlusMinus", () => {
     expect(result.has("MyTeam-1")).toBe(true);
     expect(result.has("MyTeam-2")).toBe(true);
     expect(pm(result, "MyTeam", 1)).toBe(0);
+  });
+});
+
+// ─── calculatePlayingTime ────────────────────────────────────────────────────
+
+describe("calculatePlayingTime", () => {
+  const pt = (map: Map<string, number>, team: "MyTeam" | "Opponent", num: number) =>
+    map.get(`${team}-${num}`) ?? 0;
+
+  it("un titulaire jamais remplacé cumule la durée complète (4x10 = 40:00)", () => {
+    const players = [starter("MyTeam", 7)];
+    const actions = [1, 2, 3, 4].map((p) => shot("MyTeam", 7, 2, p, 30, p));
+    const result = calculatePlayingTime(actions, players, 600);
+    expect(pt(result, "MyTeam", 7)).toBe(2400);
+  });
+
+  it("atteint la fin de période même si la dernière action est notée avant", () => {
+    // Régression : l'ancien cumul par ticks s'arrêtait à la dernière action
+    // (P1 = 598s, P3 = 587s → 39:45 au lieu de 40:00)
+    const players = [starter("MyTeam", 1)];
+    const actions = [
+      shot("MyTeam", 1, 2, 1, 598, 1),
+      shot("MyTeam", 1, 2, 2, 600, 2),
+      shot("MyTeam", 1, 2, 3, 587, 3),
+      shot("MyTeam", 1, 2, 4, 600, 4),
+    ];
+    const result = calculatePlayingTime(actions, players, 600);
+    expect(pt(result, "MyTeam", 1)).toBe(2400);
+  });
+
+  it("le cas Nanterre : 5 adversaires jamais remplacés finissent à 40:00", () => {
+    // Régression du bug remonté par un coach : les 5 joueurs adverses
+    // affichaient 45:40 parce que le compteur tournait pendant les pauses
+    const players = [
+      starter("MyTeam", 1), starter("MyTeam", 2), starter("MyTeam", 3),
+      starter("MyTeam", 4), starter("MyTeam", 5),
+      starter("Opponent", 1), starter("Opponent", 2), starter("Opponent", 3),
+      starter("Opponent", 4), starter("Opponent", 5),
+    ];
+    const actions = [1, 2, 3, 4].map((p) => shot("MyTeam", 1, 2, p, 60, p));
+    const result = calculatePlayingTime(actions, players, 600);
+    for (let n = 1; n <= 5; n++) {
+      expect(pt(result, "Opponent", n)).toBe(2400);
+    }
+    expect(pt(result, "MyTeam", 1)).toBe(2400);
+  });
+
+  it("crédite exactement le temps passé sur le terrain", () => {
+    const players = [starter("MyTeam", 1), bench("MyTeam", 9)];
+    const actions = [
+      sub("MyTeam", 9, "in", 1, 300, 1),
+      sub("MyTeam", 1, "out", 1, 300, 2),
+      shot("MyTeam", 9, 2, 2, 10, 3),
+    ];
+    const result = calculatePlayingTime(actions, players, 600);
+    expect(pt(result, "MyTeam", 1)).toBe(300);        // sorti à 5:00 en P1
+    expect(pt(result, "MyTeam", 9)).toBe(300 + 600);  // entré en P1, présent en P2
+  });
+
+  it("cumule plusieurs passages sur le terrain", () => {
+    const players = [starter("MyTeam", 1), bench("MyTeam", 9)];
+    const actions = [
+      sub("MyTeam", 9, "in", 1, 120, 1),
+      sub("MyTeam", 1, "out", 1, 120, 2),
+      sub("MyTeam", 1, "in", 1, 300, 3),
+      sub("MyTeam", 9, "out", 1, 300, 4),
+      shot("MyTeam", 1, 2, 2, 10, 5),
+    ];
+    const result = calculatePlayingTime(actions, players, 600);
+    expect(pt(result, "MyTeam", 1)).toBe(120 + 300 + 600); // P1: 0→2:00 puis 5:00→10:00
+    expect(pt(result, "MyTeam", 9)).toBe(180);             // P1: 2:00→5:00
+  });
+
+  it("un remplaçant qui n'entre jamais reste à 0", () => {
+    const players = [starter("MyTeam", 1), bench("MyTeam", 12)];
+    const actions = [1, 2, 3, 4].map((p) => shot("MyTeam", 1, 2, p, 10, p));
+    const result = calculatePlayingTime(actions, players, 600);
+    expect(pt(result, "MyTeam", 1)).toBe(2400);
+    expect(pt(result, "MyTeam", 12)).toBe(0);
+  });
+
+  it("le temps court pour les deux équipes en parallèle", () => {
+    const players = [starter("MyTeam", 1), starter("Opponent", 1)];
+    const actions = [shot("MyTeam", 1, 2, 1, 10, 1)];
+    const result = calculatePlayingTime(actions, players, 600);
+    expect(pt(result, "MyTeam", 1)).toBe(600);
+    expect(pt(result, "Opponent", 1)).toBe(600);
+  });
+
+  it("respecte la durée de période passée (4x8 = 32:00)", () => {
+    const players = [starter("MyTeam", 1)];
+    const actions = [1, 2, 3, 4].map((p) => shot("MyTeam", 1, 2, p, 10, p));
+    const result = calculatePlayingTime(actions, players, 480);
+    expect(pt(result, "MyTeam", 1)).toBe(1920);
+  });
+
+  it("crédite une prolongation de sa durée réelle (5:00), pas 10:00", () => {
+    const players = [starter("MyTeam", 1)];
+    const actions = [1, 2, 3, 4, 5].map((p) => shot("MyTeam", 1, 2, p, 30, p));
+    const result = calculatePlayingTime(actions, players, {
+      periodDurationSeconds: 600,
+      regulationPeriods: 4,
+      overtimeDurationSeconds: 300,
+    });
+    expect(pt(result, "MyTeam", 1)).toBe(4 * 600 + 300); // 40:00 + 5:00 = 45:00
+  });
+
+  it("sans config de prolongation, les périodes au-delà sont comptées en durée réglementaire", () => {
+    // Documente le piège : c'est pourquoi les appelants doivent passer
+    // regulationPeriods + overtimeDurationSeconds quand le match peut aller en
+    // prolongation.
+    const players = [starter("MyTeam", 1)];
+    const actions = [1, 2, 3, 4, 5].map((p) => shot("MyTeam", 1, 2, p, 30, p));
+    const result = calculatePlayingTime(actions, players, 600);
+    expect(pt(result, "MyTeam", 1)).toBe(5 * 600);
+  });
+
+  it("honore un changement en cours de prolongation", () => {
+    // Régression : `time_in_period` était calculé avec la durée réglementaire
+    // même en prolongation, donc les changements d'une OT arrivaient estampillés
+    // dans [300, 600] et `Math.min(at, length)` les clampait tous à 300, soit la
+    // fin de la période. Le remplaçant restait à 0:00 et le titulaire encaissait
+    // toute la prolongation. Ici les timestamps sont relatifs à la prolongation.
+    const players = [starter("MyTeam", 1), bench("MyTeam", 9)];
+    const config = {
+      periodDurationSeconds: 600,
+      regulationPeriods: 4,
+      overtimeDurationSeconds: 300,
+    };
+    const actions = [
+      ...[1, 2, 3, 4].map((p) => shot("MyTeam", 1, 2, p, 30, p)),
+      sub("MyTeam", 1, "out", 5, 120, 5),
+      sub("MyTeam", 9, "in", 5, 120, 6),
+      shot("MyTeam", 9, 2, 5, 200, 7),
+    ];
+    const result = calculatePlayingTime(actions, players, config);
+    expect(pt(result, "MyTeam", 1)).toBe(4 * 600 + 120); // 40:00 + 2:00 d'OT
+    expect(pt(result, "MyTeam", 9)).toBe(180); // les 3:00 restantes de l'OT
+  });
+
+  it("retourne une map vide quand il n'y a aucune action à rejouer", () => {
+    const result = calculatePlayingTime([], [starter("MyTeam", 1)], 600);
+    expect(result.size).toBe(0);
+  });
+
+  it("ne plante pas sur des actions incomplètes", () => {
+    const players = [starter("MyTeam", 1)];
+    const badActions = [
+      { action_type: undefined as any, specification: "in" as any, team: "MyTeam", period_number: 1, time_in_period: 10, action_order: 1 },
+      { action_type: "substitution", specification: undefined as any, team: "MyTeam", player_number: 1, period_number: 1, time_in_period: 20, action_order: 2 },
+    ];
+    expect(() => calculatePlayingTime(badActions as any, players, 600)).not.toThrow();
   });
 });

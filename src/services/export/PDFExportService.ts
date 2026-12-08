@@ -21,7 +21,7 @@ import {
   COURT_SVG_WIDTH_LANDSCAPE,
   COURT_SVG_HEIGHT_LANDSCAPE,
 } from "../../../constants/courtConstants";
-import { calculateEfficiencyFromDB, calculatePlusMinus } from "../../utils/statsCalculator";
+import { calculateEfficiencyFromDB, calculatePlusMinus, hasSubstitutionTracking } from "../../utils/statsCalculator";
 import { AvatarService } from "../AvatarService";
 import i18n, { INTL_LOCALES, SupportedLanguage } from "../../i18n";
 
@@ -309,10 +309,15 @@ export class PDFExportService {
       is_starter: !p.isSubstitute,
     }));
     const pmMap = calculatePlusMinus(actions, allPlayersForPm);
+    // Same guard the app applies: without substitution actions the lineup can't
+    // be replayed, so +/- is unknown rather than 0.
+    const subTracked = hasSubstitutionTracking(actions);
+    const pmFor = (team: string, num: number): number | null =>
+      subTracked ? pmMap.get(`${team}-${num}`) ?? null : null;
 
     const statsMyTeam = playersMyTeam.map((player) => {
-      const stats = this.calculatePlayerStats(player.id, actions);
-      stats.pm = pmMap.get(`${player.team}-${player.num}`) || 0;
+      const stats = this.calculatePlayerStats(player.id, actions, player.team);
+      stats.pm = pmFor(player.team, player.num);
       return {
         ...player,
         stats,
@@ -320,8 +325,8 @@ export class PDFExportService {
     });
 
     const statsOpponent = playersOpponent.map((player) => {
-      const stats = this.calculatePlayerStats(player.id, actions);
-      stats.pm = pmMap.get(`${player.team}-${player.num}`) || 0;
+      const stats = this.calculatePlayerStats(player.id, actions, player.team);
+      stats.pm = pmFor(player.team, player.num);
       return {
         ...player,
         stats,
@@ -527,15 +532,42 @@ export class PDFExportService {
   }
 
   /**
+   * Cette action appartient-elle bien à ce joueur ?
+   *
+   * Le numéro de maillot ne suffit pas : les deux équipes peuvent aligner un #6,
+   * et les actions ne portent pas toujours le même nom de champ (`player` côté
+   * app, `player_number` côté base). Sans le filtre d'équipe, la carte de tir
+   * d'un joueur affichait aussi les tirs de son homologue adverse, et ses stats
+   * additionnaient la production des deux.
+   */
+  private static isActionOfPlayer(
+    action: any,
+    playerId: number,
+    team?: string,
+  ): boolean {
+    const num = action.player_number ?? action.player;
+    if (num !== playerId) return false;
+    if (!team || !action.team) return true;
+    return action.team === team;
+  }
+
+  /**
    * Calculate individual player stats
    * Handles both database format (action_type, player_number) and app format (type, player)
    */
-  private static calculatePlayerStats(playerId: number, actions: any[]) {
-    // Filter actions for this player - handle both player_number (DB) and player (app) formats
-    const playerActions = actions.filter((a) => {
-      const playerNum = a.player_number || a.player;
-      return playerNum === playerId;
-    });
+  private static calculatePlayerStats(
+    playerId: number,
+    actions: any[],
+    team?: string,
+  ) {
+    // Filter actions for this player - handle both player_number (DB) and player (app) formats.
+    // The team matters as much as the number: both teams can field a #5, and
+    // matching on the number alone merged their actions, so the PDF credited
+    // each player with the other team's production (and the team totals with
+    // both teams' points).
+    const playerActions = actions.filter((a) =>
+      this.isActionOfPlayer(a, playerId, team),
+    );
 
     // Helper function to normalize action type
     // Note: Actions from MatchDataService use 'type', database uses 'action_type'
@@ -633,8 +665,22 @@ export class PDFExportService {
       blk: blocks,
       tov: turnovers,
       fd: foulsDrawn,
-      pm: 0,
+      pm: 0 as number | null,
     };
+  }
+
+  /**
+   * Render a +/- value, or an em dash when the match has no substitution
+   * tracking and the value is therefore unknown rather than neutral.
+   */
+  private static formatPlusMinus(pm: number | null | undefined): string {
+    if (pm === null || pm === undefined) return "—";
+    return pm > 0 ? `+${pm}` : `${pm}`;
+  }
+
+  private static plusMinusColor(pm: number | null | undefined): string {
+    if (pm === null || pm === undefined) return "inherit";
+    return pm > 0 ? "#4CAF50" : pm < 0 ? "#F44336" : "inherit";
   }
 
   /**
@@ -679,7 +725,10 @@ export class PDFExportService {
     const blk = stats.reduce((sum, p) => sum + p.stats.blk, 0);
     const tov = stats.reduce((sum, p) => sum + p.stats.tov, 0);
     const fd = stats.reduce((sum, p) => sum + (p.stats.fd || 0), 0);
-    const pm = stats.reduce((sum, p) => sum + (p.stats.pm || 0), 0);
+    // Mirrors StatsTab: a subtotal is only meaningful if every member has a value.
+    const pm = stats.some((p) => p.stats.pm === null || p.stats.pm === undefined)
+      ? null
+      : stats.reduce((sum, p) => sum + (p.stats.pm ?? 0), 0);
     const fouls = stats.reduce(
       (sum, p) => sum + this.calculateTotalFouls(p.stats),
       0
@@ -821,7 +870,7 @@ export class PDFExportService {
           <td>${player.stats.tov}</td>
           <td>${totalFouls}</td>
           <td>${player.stats.fd}</td>
-          <td><strong style="color:${player.stats.pm > 0 ? '#4CAF50' : player.stats.pm < 0 ? '#F44336' : 'inherit'}">${player.stats.pm > 0 ? '+' + player.stats.pm : player.stats.pm}</strong></td>
+          <td><strong style="color:${PDFExportService.plusMinusColor(player.stats.pm)}">${PDFExportService.formatPlusMinus(player.stats.pm)}</strong></td>
           <td><strong>${efficiency}</strong></td>
         </tr>
         `;
@@ -848,7 +897,7 @@ export class PDFExportService {
           <td>${tot.tov}</td>
           <td>${tot.fouls}</td>
           <td>${tot.fd}</td>
-          <td>${tot.pm > 0 ? '+' + tot.pm : tot.pm}</td>
+          <td>${PDFExportService.formatPlusMinus(tot.pm)}</td>
           <td><strong>${tot.eff}</strong></td>
         </tr>`;
           return [
@@ -894,7 +943,7 @@ export class PDFExportService {
           <td>${totalsWithTeamReb.tov}</td>
           <td>${totalsWithTeamReb.fouls}</td>
           <td>${totalsWithTeamReb.fd}</td>
-          <td>${totalsWithTeamReb.pm > 0 ? '+' + totalsWithTeamReb.pm : totalsWithTeamReb.pm}</td>
+          <td>${PDFExportService.formatPlusMinus(totalsWithTeamReb.pm)}</td>
           <td><strong>${totalsWithTeamReb.eff}</strong></td>
         </tr>
       </tbody>
@@ -1474,12 +1523,14 @@ export class PDFExportService {
     backgroundColor: string = PDF_COLORS.court.background,
     lineColor: string = PDF_COLORS.court.line,
     logoUrl?: string | null,
-    sponsors?: PDFSponsor[]
+    sponsors?: PDFSponsor[],
+    team?: string
   ): string {
     const width = 465;
     const height = 250;
     const shotActions = actions.filter(
-      (a) => a.type === ActionType.SHOT && a.player === playerId
+      (a) =>
+        a.type === ActionType.SHOT && this.isActionOfPlayer(a, playerId, team)
     );
 
     if (shotActions.length === 0) {
@@ -1517,12 +1568,14 @@ export class PDFExportService {
     backgroundColor: string = PDF_COLORS.court.background,
     lineColor: string = PDF_COLORS.court.line,
     logoUrl?: string | null,
-    sponsors?: PDFSponsor[]
+    sponsors?: PDFSponsor[],
+    team?: string
   ): string {
     const width = 465;
     const height = 250;
     const nonShotActions = actions.filter(
-      (a) => a.player === playerId && a.type !== ActionType.SHOT
+      (a) =>
+        a.type !== ActionType.SHOT && this.isActionOfPlayer(a, playerId, team)
     );
 
     if (nonShotActions.length === 0) {
@@ -1564,11 +1617,14 @@ export class PDFExportService {
     backgroundColor: string = PDF_COLORS.court.background,
     lineColor: string = PDF_COLORS.court.line,
     logoUrl?: string | null,
-    sponsors?: PDFSponsor[]
+    sponsors?: PDFSponsor[],
+    team?: string
   ): string {
     const width = 465;
     const height = 250;
-    const playerActions = actions.filter((a) => a.player === playerId);
+    const playerActions = actions.filter((a) =>
+      this.isActionOfPlayer(a, playerId, team)
+    );
 
     if (playerActions.length === 0) {
       return `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg"><text x="125" y="232" text-anchor="middle" font-size="14" fill="${PDF_COLORS.court.noData}">${i18n.t("pdfExportService.noActions")}</text></svg>`;
@@ -2386,9 +2442,9 @@ export class PDFExportService {
   <!-- Individual Player Stats Section -->
   <div class="individual-stats-section">
     ${(() => {
-      const pmLookup = new Map<string, number>();
+      const pmLookup = new Map<string, number | null>();
       [...statsMyTeam, ...statsOpponent].forEach((p: any) => {
-        pmLookup.set(`${p.team}-${p.num}`, p.stats.pm || 0);
+        pmLookup.set(`${p.team}-${p.num}`, p.stats.pm ?? null);
       });
       return players
       .filter(
@@ -2401,8 +2457,8 @@ export class PDFExportService {
         return a.team === Team.MY_TEAM ? -1 : 1;
       })
       .map((player) => {
-        const playerStats = this.calculatePlayerStats(player.id, actions);
-        const playerPm = pmLookup.get(`${player.team}-${player.num}`) || 0;
+        const playerStats = this.calculatePlayerStats(player.id, actions, player.team);
+        const playerPm = pmLookup.get(`${player.team}-${player.num}`) ?? null;
         const allActionsCourtSVG = this.wrapCourtWithSideBanners(
           this.generatePlayerAllActionsCourt(
             actions,
@@ -2410,7 +2466,8 @@ export class PDFExportService {
             courtBackgroundColor,
             courtLineColor,
             clubLogoUrl,
-            matchSponsors
+            matchSponsors,
+            player.team
           ),
           matchSponsors
         );
@@ -2429,14 +2486,15 @@ export class PDFExportService {
           playerStats.fta
         );
 
-        const hasStats =
-          actions.filter((a) => a.player === player.id).length > 0;
+        const hasStats = actions.some((a) =>
+          this.isActionOfPlayer(a, player.id, player.team)
+        );
         const teamName =
           player.team === Team.MY_TEAM ? myTeamName : opponentName;
         const totalFouls = this.calculateTotalFouls(playerStats);
         const playingTime = this.getPlayingTime(player.playingTimeSeconds);
 
-        const avatarUrl = AvatarService.getAvatarUrl(
+        const avatarUrl = AvatarService.getHtmlImageSource(
           player.name,
           player.photoUrl
         );
@@ -2621,7 +2679,7 @@ export class PDFExportService {
           <div class="stat-box">
             <div class="stat-box-label">${i18n.t("statsTab.plusMinus")}</div>
             <div class="stat-box-value-row">
-              <div class="stat-box-value" style="color:${playerPm > 0 ? '#4CAF50' : playerPm < 0 ? '#F44336' : 'inherit'}">${playerPm > 0 ? '+' + playerPm : playerPm}</div>
+              <div class="stat-box-value" style="color:${PDFExportService.plusMinusColor(playerPm)}">${PDFExportService.formatPlusMinus(playerPm)}</div>
             </div>
           </div>
           <div class="stat-box highlight">

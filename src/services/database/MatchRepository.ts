@@ -36,6 +36,7 @@ export interface IMatchRepository {
   updateMatchState(id: string, currentPeriod: number, timeElapsed: number): Promise<void>;
   updateFinalScores(id: string, myTeamScore: number, opponentScore: number, manuallyAdjusted?: boolean): Promise<void>;
   updateOvertimePeriods(id: string, overtimePeriods: number): Promise<void>;
+  updateOvertimeDuration(id: string, seconds: number): Promise<void>;
   updateSyncStatus(id: string, synced: boolean): Promise<void>;
   findUnsyncedCompletedMatches(): Promise<Match[]>;
   delete(id: string): Promise<void>;
@@ -504,6 +505,31 @@ export class MatchRepository implements IMatchRepository {
   }
 
   /**
+   * Update the overtime duration (in seconds)
+   *
+   * The coach picks the length of an overtime while the match is running, so it
+   * cannot be part of the row written at creation. Without this the value stored
+   * at creation (the 5:00 default) stayed in the database while the on-screen
+   * clock used the coach's value, and the playing time was replayed against the
+   * wrong overtime length.
+   */
+  async updateOvertimeDuration(id: string, seconds: number): Promise<void> {
+    try {
+      await this.db.execute(
+        'UPDATE matches SET overtime_duration = ? WHERE id = ?',
+        [seconds, id]
+      );
+    } catch (error) {
+      logError('MatchRepository', '❌ Error updating overtime duration', {
+        matchId: id,
+        seconds,
+        error: error instanceof Error ? error.message : error
+      });
+      throw error;
+    }
+  }
+
+  /**
    * Update Supabase sync status
    * Tracks whether match has been uploaded to server
    */
@@ -569,12 +595,17 @@ export class MatchRepository implements IMatchRepository {
     try {
       logInfo('MatchRepository', '🗑️ Deleting match from SQLite', { matchId: id });
 
-      await this.db.execute(
-        'DELETE FROM matches WHERE id = ?',
-        [id]
-      );
+      // `match_actions` declares `ON DELETE CASCADE`, but SQLite has foreign
+      // keys disabled by default and the app never runs `PRAGMA foreign_keys =
+      // ON`. The cascade therefore never fires: an abandoned match used to leave
+      // one orphan row per action behind, inflating the local database forever.
+      // Delete both explicitly, in a single transaction.
+      await this.db.transaction(async (tx) => {
+        await tx.execute('DELETE FROM match_actions WHERE match_id = ?', [id]);
+        await tx.execute('DELETE FROM matches WHERE id = ?', [id]);
+      });
 
-      logInfo('MatchRepository', '✅ Match deleted successfully', { matchId: id });
+      logInfo('MatchRepository', '✅ Match and its actions deleted successfully', { matchId: id });
     } catch (error) {
       logError('MatchRepository', '❌ Error deleting match', {
         matchId: id,

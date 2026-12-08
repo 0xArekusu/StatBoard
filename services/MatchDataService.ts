@@ -1,6 +1,7 @@
-import { Match, Team } from "../src/models/types";
+import { Match, MatchStatus, Team } from "../src/models/types";
 import { ActionRepository } from "../src/services/database/ActionRepository";
 import { MatchPlayerRepository } from "../src/services/database/MatchPlayerRepository";
+import { withComputedPlayingTime } from "../src/utils/playingTime";
 import { SupabaseClient } from "@supabase/supabase-js";
 
 /**
@@ -74,11 +75,48 @@ export class MatchDataService {
     const hasSupabaseId = (match as any).supabase_id !== undefined && (match as any).supabase_id !== null;
     const isSynced = Boolean(match.synced_to_server);
 
-    if (hasSupabaseId && isSynced) {
-      return this.loadFromSupabase((match as any).supabase_id);
-    } else {
-      return this.loadFromLocal(matchId);
+    const data =
+      hasSupabaseId && isSynced
+        ? await this.loadFromSupabase((match as any).supabase_id)
+        : await this.loadFromLocal(matchId);
+
+    return this.applyComputedPlayingTime(data, match);
+  }
+
+  /**
+   * Replace the stored playing time with a value derived from the substitution
+   * events replayed on the game clock.
+   *
+   * The stored `playing_time_seconds` came from a live tick counter that added a
+   * fixed +5s per 5s tick: it over-counted (players who are never substituted
+   * keep accruing time during the breaks between periods) and stopped short of
+   * each period's end. Recomputing on read fixes both the matches being
+   * displayed now and the ones already recorded.
+   *
+   * Only completed matches are recomputed (an in-progress match has no final
+   * playing time yet); otherwise the stored value is returned untouched.
+   */
+  private applyComputedPlayingTime(
+    data: MatchDetailsData,
+    match: Match
+  ): MatchDetailsData {
+    if (String(match.status) !== MatchStatus.COMPLETED) {
+      return data;
     }
+
+    return {
+      ...data,
+      players: withComputedPlayingTime(
+        match,
+        data.players,
+        data.actions,
+        (player) => ({
+          player_number: player.num,
+          team: player.team as "MyTeam" | "Opponent",
+          is_starter: !player.isSubstitute,
+        })
+      ),
+    };
   }
 
   /**

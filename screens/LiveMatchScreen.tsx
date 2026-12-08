@@ -75,6 +75,7 @@ import {
   MOBILE_LANDSCAPE_HEADER_RESERVED_HEIGHT,
 } from "../constants/liveMatchConstants";
 import { getChainContext } from "../utils/actionChainRules";
+import { DEFAULT_OVERTIME_DURATION_SECONDS } from "../src/utils/playingTime";
 import {
   COURT_SVG_WIDTH_PORTRAIT,
   COURT_SVG_HEIGHT_PORTRAIT,
@@ -312,9 +313,37 @@ export default function LiveMatchScreen() {
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [showOvertimeModal, setShowOvertimeModal] = useState(false);
   const [showPeriodConfirm, setShowPeriodConfirm] = useState(false);
-  const [overtimeDuration, setOvertimeDuration] = useState(5);
+  // Durée d'une prolongation, en minutes. Une seule valeur pour tout le match
+  // (règles FIBA) : choisie avant la première prolongation, puis appliquée à toutes.
+  const [overtimeDuration, setOvertimeDuration] = useState(
+    DEFAULT_OVERTIME_DURATION_SECONDS / 60,
+  );
+
+  // Clé de la session de jeu en cours (reprise ou nouveau match). L'écran peut
+  // être réutilisé d'un match à l'autre sans être démonté : sans cette remise au
+  // défaut, le match suivant hérite de la durée de prolongation du précédent, et
+  // c'est cette valeur héritée qui part en base à sa création.
+  const matchSessionKey = resumeMatchId || matchData?.id || null;
+  useEffect(() => {
+    // Une reprise relit la durée stockée du match, on ne l'écrase pas ici.
+    if (!matchSessionKey || resumeMatchId) return;
+    setOvertimeDuration(DEFAULT_OVERTIME_DURATION_SECONDS / 60);
+  }, [matchSessionKey, resumeMatchId]);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [eventToDelete, setEventToDelete] = useState<MatchEvent | null>(null);
+
+  // ========================================
+  // GAME CLOCK HELPERS
+  // ========================================
+  // La durée d'une période dépend de la période : au-delà des périodes
+  // réglementaires on est en prolongation, qui a sa propre durée.
+  const getPeriodDurationSeconds = (period: number) =>
+    period > maxPeriods ? overtimeDuration * 60 : periodDurationMin * 60;
+
+  // Temps écoulé dans la période, tel qu'il est stocké sur chaque action.
+  // Toujours passer par cette fonction : `periodDurationMin * 60 - timer`
+  // décalait les actions de prolongation d'une durée de période entière.
+  const getTimeInPeriod = () => getPeriodDurationSeconds(quarter) - timer;
 
   // ========================================
   // ACTION WORKFLOW STATE
@@ -508,9 +537,21 @@ export default function LiveMatchScreen() {
           }
 
           // Restore timer and period state
-          setQuarter(existingMatch.current_period || 1);
-          // Timer represents time REMAINING in period, not elapsed
-          const periodDurationSeconds = existingMatch.period_duration || 600;
+          const restoredPeriod = existingMatch.current_period || 1;
+          const restoredOvertimeSeconds =
+            existingMatch.overtime_duration || 300;
+          setQuarter(restoredPeriod);
+          // La durée de prolongation est éditable avant de la lancer : il faut
+          // la relire, sinon getPeriodDurationSeconds retomberait sur le défaut.
+          setOvertimeDuration(restoredOvertimeSeconds / 60);
+          // Timer represents time REMAINING in period, not elapsed.
+          // `time_elapsed` est relatif à la période en cours : en prolongation
+          // c'est la durée de prolongation qui fait référence, pas celle d'une
+          // période réglementaire.
+          const periodDurationSeconds =
+            restoredPeriod > (existingMatch.total_periods || 4)
+              ? restoredOvertimeSeconds
+              : existingMatch.period_duration || 600;
           const timeElapsed = existingMatch.time_elapsed || 0;
           const timeRemaining = Math.max(
             0,
@@ -704,7 +745,9 @@ export default function LiveMatchScreen() {
     if (!currentMatchIdRef.current) return;
 
     try {
-      const periodDurationSeconds = (match.periodDuration || 10) * 60;
+      const periodDurationSeconds = getPeriodDurationSeconds(
+        quarterRef.current,
+      );
       const timeElapsed = periodDurationSeconds - timerRef.current;
 
       await matchManager.updateMatchState(
@@ -723,6 +766,14 @@ export default function LiveMatchScreen() {
       logError("LiveMatchScreen", "❌ Failed to save match state", error);
     }
   };
+
+  // Le handler de démontage ne tourne qu'une fois (deps []) : il ne peut donc
+  // pas lire `quarter` ni la durée de prolongation de la dernière frame. On
+  // passe par une ref pour qu'il appelle toujours la version à jour.
+  const saveMatchStateRef = useRef(saveMatchState);
+  useEffect(() => {
+    saveMatchStateRef.current = saveMatchState;
+  });
 
   // ========================================
   // MATCH SYNC HOOK
@@ -745,7 +796,7 @@ export default function LiveMatchScreen() {
     user,
   });
 
-  // Save match state and playing time periodically (every 5 seconds when running)
+  // Save match state periodically (every 5 seconds when running)
   useEffect(() => {
     if (!currentMatchId || !isRunning) return;
 
@@ -753,9 +804,12 @@ export default function LiveMatchScreen() {
       // Save match state (timer, period)
       await saveMatchState();
 
-      // Add 5 seconds to playing time for all players on court
-      const playerRepo = new MatchPlayerRepository();
-      await playerRepo.addPlayingTime(currentMatchId, 5);
+      // Playing time is deliberately NOT accumulated here anymore. The old
+      // +5s-per-5s counter over-counted during the breaks between periods (it
+      // kept crediting every player flagged on_court, including those never
+      // substituted) and stopped short of each period's end. Playing time is
+      // now derived from the substitution events when match details are read,
+      // see calculatePlayingTime in src/utils/statsCalculator.
     }, 5000); // Save every 5 seconds
 
     return () => clearInterval(saveInterval);
@@ -765,23 +819,14 @@ export default function LiveMatchScreen() {
   useEffect(() => {
     return () => {
       // Save on unmount
-      if (currentMatchIdRef.current) {
-        const periodDurationSeconds = (match.periodDuration || 10) * 60;
-        const timeElapsed = periodDurationSeconds - timerRef.current;
-
-        matchManager
-          .updateMatchState(
-            currentMatchIdRef.current,
-            quarterRef.current,
-            timeElapsed,
-          )
-          .then(() => {
-            logInfo("LiveMatchScreen", "💾 Match state saved on unmount");
-          })
-          .catch((error) => {
-            logError("LiveMatchScreen", "❌ Failed to save on unmount", error);
-          });
-      }
+      saveMatchStateRef
+        .current()
+        .then(() => {
+          logInfo("LiveMatchScreen", "💾 Match state saved on unmount");
+        })
+        .catch((error) => {
+          logError("LiveMatchScreen", "❌ Failed to save on unmount", error);
+        });
     };
   }, []); // Empty deps - only run on unmount
 
@@ -865,6 +910,32 @@ export default function LiveMatchScreen() {
 
     // Save state after starting overtime
     setTimeout(() => saveMatchState(), 100);
+  };
+
+  /**
+   * Change the overtime length and persist it.
+   *
+   * The coach picks this while the match is already running, so it cannot be
+   * part of the row written at creation: the stored value used to stay at the
+   * 5:00 default while the clock ran on the chosen length, which also skewed the
+   * replayed playing time. Persisting here keeps the clock, the resume path and
+   * the playing time on the same value.
+   */
+  const changeOvertimeDuration = (minutes: number) => {
+    // Une fois la première prolongation lancée, la durée est figée : toutes les
+    // prolongations d'un match ont la même longueur (règles FIBA). L'app ne
+    // stocke qu'une durée par match, en changer une seule fausserait le calcul.
+    if (quarter > maxPeriods) return;
+
+    setOvertimeDuration(minutes);
+
+    if (!currentMatchId) return;
+
+    matchManager
+      .updateOvertimeDuration(currentMatchId, minutes * 60)
+      .catch((error) =>
+        logError("LiveMatchScreen", "❌ Failed to save overtime duration", error)
+      );
   };
 
   // --- TOOLBAR ACTIONS ---
@@ -1238,7 +1309,14 @@ export default function LiveMatchScreen() {
     const newActivePlayers = [...remainingPlayers, ...subSelection.in];
 
     const amIHome = match.location === TeamId.HOME;
-    const isOurTeam = isHome === amIHome;
+    // The substitution tabs are TEAM tabs, not venue tabs: TeamId.HOME is always
+    // my team and TeamId.AWAY the opponent (see getSubModalPlayers, which fills
+    // the modal from homeRoster/opponentRoster on exactly that basis).
+    // Deriving this from match.location made subRoster below resolve against the
+    // opposite roster on every away match, so `find` missed, the `continue`
+    // skipped the action silently, and those matches archived with zero
+    // substitutions — leaving +/- computed on a frozen starting five.
+    const isOurTeam = isHome;
     const subTeamName = isOurTeam ? (match.myTeamName || t("liveMatchScreen.myTeamFallback")) : (match.opponent || t("liveMatchScreen.opponentFallback"));
     const subDescription = t("liveMatchScreen.substitutionCount", { team: subTeamName, count: subSelection.in.length });
 
@@ -1247,9 +1325,11 @@ export default function LiveMatchScreen() {
       action_type: "substitution",
       timestamp: Date.now(),
       description: subDescription,
-      teamId: isHome ? TeamId.HOME : TeamId.AWAY,
+      // teamId is read in venue space elsewhere (`event.teamId === match.location`),
+      // so map from the team axis rather than reusing the tab value directly.
+      teamId: isOurTeam ? match.location : amIHome ? TeamId.AWAY : TeamId.HOME,
       period_number: quarter,
-      time_in_period: periodDurationMin * 60 - timer,
+      time_in_period: getTimeInPeriod(),
       subPlayersOut: subSelection.out,
       subPlayersIn: subSelection.in,
     };
@@ -1291,7 +1371,7 @@ export default function LiveMatchScreen() {
       const actionRepo = new ActionRepository();
       const subTeam = isOurTeam ? Team.MY_TEAM : Team.OPPONENT;
       const subRoster = isOurTeam ? homeRoster : opponentRoster;
-      const timeInPeriod = periodDurationMin * 60 - timer;
+      const timeInPeriod = getTimeInPeriod();
       let orderOffset = 0;
 
       for (const playerId of subSelection.out) {
@@ -1445,7 +1525,7 @@ export default function LiveMatchScreen() {
       description: desc,
       coordinates: normalizedCoords,
       period_number: quarter,
-      time_in_period: periodDurationMin * 60 - timer,
+      time_in_period: getTimeInPeriod(),
     };
 
     const updatedMatch = { ...match };
@@ -1540,7 +1620,7 @@ export default function LiveMatchScreen() {
         description: t("liveMatchScreen.actionLog.teamRebound"),
         coordinates: normalizedCoords,
         period_number: quarter,
-        time_in_period: periodDurationMin * 60 - timer,
+        time_in_period: getTimeInPeriod(),
       }, ...updatedMatch.events];
       setMatch(updatedMatch);
       setChainContext(null);
@@ -1589,7 +1669,7 @@ export default function LiveMatchScreen() {
         description: `#${foulDrawnPlayerNumber} ${foulDrawnPlayerName} — ${t("liveMatchScreen.actionLog.foulWithType", { type: getFoulSpecificationLabel(foulType) })}`,
         coordinates: normalizedCoords,
         period_number: quarter,
-        time_in_period: periodDurationMin * 60 - timer,
+        time_in_period: getTimeInPeriod(),
       }, ...updatedMatch.events];
       setMatch(updatedMatch);
     }
@@ -1635,7 +1715,7 @@ export default function LiveMatchScreen() {
         description: `#${result.blockerPlayer.jerseyNumber} ${result.blockerPlayer.name} — ${t("actionTypes.block.label")}`,
         coordinates: normalizedCoords,
         period_number: quarter,
-        time_in_period: periodDurationMin * 60 - timer,
+        time_in_period: getTimeInPeriod(),
       }, ...updatedMatch.events];
     }
 
@@ -1658,7 +1738,7 @@ export default function LiveMatchScreen() {
         description: t("liveMatchScreen.actionLog.teamRebound"),
         coordinates: normalizedCoords,
         period_number: quarter,
-        time_in_period: periodDurationMin * 60 - timer,
+        time_in_period: getTimeInPeriod(),
       }, ...updatedMatch.events];
     } else if (result.reboundSpec && result.reboundPlayer) {
       const isDefensive = result.reboundSpec === "defensive";
@@ -1683,7 +1763,7 @@ export default function LiveMatchScreen() {
         description: `#${result.reboundPlayer.jerseyNumber} ${result.reboundPlayer.name} — ${isDefensive ? t("liveMatchScreen.actionLog.reboundDefensive") : t("liveMatchScreen.actionLog.reboundOffensive")}`,
         coordinates: normalizedCoords,
         period_number: quarter,
-        time_in_period: periodDurationMin * 60 - timer,
+        time_in_period: getTimeInPeriod(),
       }, ...updatedMatch.events];
     }
 
@@ -1704,7 +1784,7 @@ export default function LiveMatchScreen() {
         description: "",
         coordinates: normalizedCoords,
         period_number: quarter,
-        time_in_period: periodDurationMin * 60 - timer,
+        time_in_period: getTimeInPeriod(),
       };
       const chain = getChainContext(
         syntheticEvent, match.trackOpponentStats, match.location,
@@ -1757,7 +1837,7 @@ export default function LiveMatchScreen() {
         description: `#${foulDrawnPlayerNumber} ${foulDrawnPlayerName} — ${t("liveMatchScreen.actionLog.foulWithType", { type: getFoulSpecificationLabel(result.foulType) })}`,
         coordinates: normalizedCoords,
         period_number: quarter,
-        time_in_period: periodDurationMin * 60 - timer,
+        time_in_period: getTimeInPeriod(),
       }, ...updatedMatch.events];
 
       // 1. Sauvegarde le FOUL_DRAWN — absent pour une Technique (pas de drawnPlayer)
@@ -1778,7 +1858,7 @@ export default function LiveMatchScreen() {
           description: `#${drawnPlayer.jerseyNumber} ${drawnPlayer.name} — ${t("actionTypes.foul_drawn.label")}`,
           coordinates: normalizedCoords,
           period_number: quarter,
-          time_in_period: periodDurationMin * 60 - timer,
+          time_in_period: getTimeInPeriod(),
         }, ...updatedMatch.events];
       }
 
@@ -1800,7 +1880,7 @@ export default function LiveMatchScreen() {
           description: `${drawnPlayer ? `#${drawnPlayer.jerseyNumber} ${drawnPlayer.name}` : t("liveMatchScreen.teamActionFallback")} — ${t("liveMatchScreen.actionLog.shotMade", { points: result.basketPoints })}`,
           coordinates: normalizedCoords,
           period_number: quarter,
-          time_in_period: periodDurationMin * 60 - timer,
+          time_in_period: getTimeInPeriod(),
         }, ...updatedMatch.events];
         if (drawnTeamId === TeamId.HOME) updatedMatch.scoreHome += result.basketPoints;
         else updatedMatch.scoreAway += result.basketPoints;
@@ -1822,7 +1902,7 @@ export default function LiveMatchScreen() {
             description: `#${result.assistPlayer.jerseyNumber} ${result.assistPlayer.name} — ${t("actionTypes.assist.label")}`,
             coordinates: normalizedCoords,
             period_number: quarter,
-            time_in_period: periodDurationMin * 60 - timer,
+            time_in_period: getTimeInPeriod(),
           }, ...updatedMatch.events];
         }
       }
@@ -1849,7 +1929,7 @@ export default function LiveMatchScreen() {
             ? `#${drawnPlayer.jerseyNumber} ${drawnPlayer.name} — ${spec === ShotSpecification.MADE ? t("liveMatchScreen.actionLog.freeThrowMade") : t("liveMatchScreen.actionLog.freeThrowMissed")}`
             : (spec === ShotSpecification.MADE ? t("liveMatchScreen.technicalFreeThrowMade") : t("liveMatchScreen.technicalFreeThrowMissed")),
           period_number: quarter,
-          time_in_period: periodDurationMin * 60 - timer,
+          time_in_period: getTimeInPeriod(),
         }, ...updatedMatch.events];
         if (spec === ShotSpecification.MADE) {
           if (drawnTeamId === TeamId.HOME) updatedMatch.scoreHome += 1;
@@ -1874,7 +1954,7 @@ export default function LiveMatchScreen() {
           description: "",
           coordinates: normalizedCoords,
           period_number: quarter,
-          time_in_period: periodDurationMin * 60 - timer,
+          time_in_period: getTimeInPeriod(),
         };
         const chain = getChainContext(
           syntheticEvent, match.trackOpponentStats, match.location,
@@ -1914,7 +1994,7 @@ export default function LiveMatchScreen() {
         description: `${result.foulPlayer ? `#${foulPlayerNumber} ${foulPlayerName}` : t("liveMatchScreen.teamActionFallback")} — ${t("liveMatchScreen.actionLog.foulWithType", { type: getFoulSpecificationLabel(result.foulType) })}`,
         coordinates: normalizedCoords,
         period_number: quarter,
-        time_in_period: periodDurationMin * 60 - timer,
+        time_in_period: getTimeInPeriod(),
       }, ...updatedMatch.events];
     }
 
@@ -1936,7 +2016,7 @@ export default function LiveMatchScreen() {
         description: `#${foulDrawnPlayerNumber} ${foulDrawnPlayerName} — Tir (+${result.basketPoints})`,
         coordinates: normalizedCoords,
         period_number: quarter,
-        time_in_period: periodDurationMin * 60 - timer,
+        time_in_period: getTimeInPeriod(),
       }, ...updatedMatch.events];
       if (foulDrawnTeamId === TeamId.HOME) updatedMatch.scoreHome += result.basketPoints;
       else updatedMatch.scoreAway += result.basketPoints;
@@ -1958,7 +2038,7 @@ export default function LiveMatchScreen() {
           description: `#${result.assistPlayer.jerseyNumber} ${result.assistPlayer.name} — ${t("actionTypes.assist.label")}`,
           coordinates: normalizedCoords,
           period_number: quarter,
-          time_in_period: periodDurationMin * 60 - timer,
+          time_in_period: getTimeInPeriod(),
         }, ...updatedMatch.events];
       }
     }
@@ -1984,7 +2064,7 @@ export default function LiveMatchScreen() {
         timestamp: Date.now(),
         description: `#${foulDrawnPlayerNumber} ${foulDrawnPlayerName} — ${spec === ShotSpecification.MADE ? t("liveMatchScreen.actionLog.freeThrowMade") : t("liveMatchScreen.actionLog.freeThrowMissed")}`,
         period_number: quarter,
-        time_in_period: periodDurationMin * 60 - timer,
+        time_in_period: getTimeInPeriod(),
       }, ...updatedMatch.events];
       if (spec === ShotSpecification.MADE) {
         if (foulDrawnTeamId === TeamId.HOME) updatedMatch.scoreHome += 1;
@@ -2009,7 +2089,7 @@ export default function LiveMatchScreen() {
         description: "",
         coordinates: normalizedCoords,
         period_number: quarter,
-        time_in_period: periodDurationMin * 60 - timer,
+        time_in_period: getTimeInPeriod(),
       };
       const chain = getChainContext(
         syntheticEvent,
@@ -2056,7 +2136,7 @@ export default function LiveMatchScreen() {
       semantic_y: normalizedY,
       action_order: actionCounter,
       period_number: quarter,
-      time_in_period: periodDurationMin * 60 - timer,
+      time_in_period: getTimeInPeriod(),
     };
 
     // Save immediately to database to get UUID
@@ -2065,10 +2145,12 @@ export default function LiveMatchScreen() {
       const createdAction = await actionRepo.create(actionForDB);
       setActionCounter((prev) => prev + 1);
 
-      // Save match state immediately after action to persist timer/period
-      const periodDurationSeconds = (periodDurationMin || 10) * 60;
-      const timeElapsed = periodDurationSeconds - timer;
-      await matchManager.updateMatchState(currentMatchId, quarter, timeElapsed);
+      // Save match state immediately after action to persist timer/period.
+      // Route it through saveMatchState so the period length is the right one:
+      // the inline `periodDurationMin * 60` always used the regulation length,
+      // so during an overtime the persisted time remaining was off by a whole
+      // period and resuming the match landed on a 0:00 clock.
+      await saveMatchStateRef.current();
 
       logInfo("LiveMatchScreen", "✅ Action saved to database", {
         actionId: createdAction.id,
@@ -2124,7 +2206,7 @@ export default function LiveMatchScreen() {
       timestamp: Date.now(),
       description: `${match.opponent || t("liveMatchScreen.opponentFallback")} +${value}`,
       period_number: quarter,
-      time_in_period: periodDurationMin * 60 - timer,
+      time_in_period: getTimeInPeriod(),
       points: value,
     };
     if (!updatedMatch.events) updatedMatch.events = [];
@@ -2150,7 +2232,7 @@ export default function LiveMatchScreen() {
       timestamp: Date.now(),
       description: t("liveMatchScreen.timeoutDescription"),
       period_number: quarter,
-      time_in_period: periodDurationMin * 60 - timer,
+      time_in_period: getTimeInPeriod(),
     };
 
     const updatedMatch = { ...match };
@@ -2426,7 +2508,8 @@ export default function LiveMatchScreen() {
         quarter={quarter}
         maxPeriods={maxPeriods}
         overtimeDuration={overtimeDuration}
-        setOvertimeDuration={setOvertimeDuration}
+        setOvertimeDuration={changeOvertimeDuration}
+        overtimeLocked={quarter > maxPeriods}
       />
 
       <HistoryModal
@@ -2454,6 +2537,9 @@ export default function LiveMatchScreen() {
         isHome={match.location === TeamId.HOME}
         starters={match.starters}
         activePlayers={activePlayers}
+        periodDurationSeconds={periodDurationMin * 60}
+        regulationPeriods={maxPeriods}
+        overtimeDurationSeconds={overtimeDuration * 60}
         myTeamName={match.myTeamName}
         opponentName={match.opponent}
         myTeamHandicap={match.myTeamHandicap || 0}

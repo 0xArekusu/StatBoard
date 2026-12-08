@@ -21,6 +21,7 @@ import { ROUTES } from "../constants/routes";
 import { TeamId } from "../constants/liveMatchConstants";
 import { ANALYTICS_EVENTS } from "../constants/analyticsEvents";
 import { MatchSyncService } from "../src/services/api/MatchSyncService";
+import { withComputedPlayingTime } from "../src/utils/playingTime";
 import { recordReviewPromptSignal } from "./useReviewPrompt";
 
 interface UseMatchSyncProps {
@@ -234,6 +235,16 @@ export function useMatchSync({
     }
   };
 
+  /**
+   * Projette un joueur du hook vers la forme attendue par le calcul du temps de
+   * jeu (voir withComputedPlayingTime).
+   */
+  const toPlayingTimePlayer = (player: any) => ({
+    player_number: player.num,
+    team: player.team as "MyTeam" | "Opponent",
+    is_starter: !player.isSubstitute,
+  });
+
   const fetchAndNavigateToSyncedMatch = async (matchId: string) => {
     try {
       // Fetch match with embedded players and stats
@@ -309,10 +320,18 @@ export function useMatchSync({
 
       // Show interstitial at the natural transition point (end of match → details)
       await showInterstitial();
+      // Derive the playing time from the substitution events rather than pass
+      // the stored value along. The details screen recomputes it anyway, but
+      // handing over the right figure avoids showing a wrong one for a moment.
       navigation.navigate(ROUTES.MATCH_DETAILS, {
         match: supabaseMatch,
         actions: actionDataList,
-        players: players,
+        players: withComputedPlayingTime(
+          supabaseMatch,
+          players,
+          actionDataList,
+          toPlayingTimePlayer
+        ),
         fromLiveMatch: true,
       });
     } catch (fetchError) {
@@ -380,10 +399,17 @@ export function useMatchSync({
 
       // Show interstitial at the natural transition point (end of match → details)
       await showInterstitial();
+      // Same as the synced path above: hand over a playing time derived from the
+      // substitution events, not the stored one.
       navigation.navigate(ROUTES.MATCH_DETAILS, {
         match: localMatch,
         actions: actions,
-        players: players,
+        players: withComputedPlayingTime(
+          localMatch,
+          players,
+          actions,
+          toPlayingTimePlayer
+        ),
         fromLiveMatch: true,
         isLocalMatch: true,
       });
