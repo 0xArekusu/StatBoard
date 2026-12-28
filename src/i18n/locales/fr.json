@@ -631,6 +631,15 @@
   "liveMatchHeader": {
     "substituteAbbr": "CHANGT"
   },
+  "clockAdvance": {
+    "hold": "Maintenir pour accélérer le chrono",
+    "open": "Avancer le chrono",
+    "addLabel": "Avancer de {{step}}",
+    "seconds": "{{value}} s",
+    "minutes": "{{value}} min",
+    "apply": "Appliquer la nouvelle heure",
+    "cancel": "Annuler sans changer le chrono"
+  },
   "teamFoulDrawer": {
     "title": "FAUTES D'ÉQUIPE"
   },

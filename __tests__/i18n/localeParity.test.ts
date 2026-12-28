@@ -26,7 +26,7 @@ const locales = { fr, en, es, de } as Record<string, AnyObject>;
  * donc que les sections récentes, ajoutées d'un bloc, où une clé oubliée
  * s'afficherait telle quelle dans l'app.
  */
-const STRICT_SECTIONS = ["authErrors", "filterModal"];
+const STRICT_SECTIONS = ["authErrors", "filterModal", "clockAdvance"];
 
 describe("parité des sections critiques de traduction", () => {
   it.each(STRICT_SECTIONS)("%s existe dans les quatre langues", (section) => {

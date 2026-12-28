@@ -6,6 +6,8 @@
 
 export { CourtView } from "./CourtView";
 export { MatchHeader } from "./MatchHeader";
+export { ClockAdvanceBar } from "./ClockAdvanceBar";
+export { FastForwardButton } from "./FastForwardButton";
 export { MatchToolbar } from "./MatchToolbar";
 export { ActionChainModal } from "./ActionChainModal";
 export { FoulChainModal } from "./FoulChainModal";

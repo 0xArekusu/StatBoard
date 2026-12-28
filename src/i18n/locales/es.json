@@ -631,6 +631,15 @@
   "liveMatchHeader": {
     "substituteAbbr": "CAMBIO"
   },
+  "clockAdvance": {
+    "hold": "Mantener pulsado para acelerar el cronómetro",
+    "open": "Adelantar el cronómetro",
+    "addLabel": "Adelantar {{step}}",
+    "seconds": "{{value}} s",
+    "minutes": "{{value}} min",
+    "apply": "Aplicar el nuevo tiempo",
+    "cancel": "Cancelar sin cambiar el cronómetro"
+  },
   "teamFoulDrawer": {
     "title": "FALTAS DE EQUIPO"
   },

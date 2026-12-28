@@ -207,3 +207,16 @@ export const TEMPORARY_MARKER_DISPLAY_DURATION = 500;
  * déplie/replie la barre complète (qui s'affiche alors en overlay).
  */
 export const MOBILE_LANDSCAPE_HEADER_RESERVED_HEIGHT = 40;
+
+/** Steps (in seconds) offered to move the game clock forward. */
+export const CLOCK_ADVANCE_STEPS = [1, 10, 30, 60] as const;
+
+/** Smallest comfortable size for a tappable element, in dp. */
+export const MIN_TOUCH_TARGET = 44;
+
+/** Holding fast-forward skips this many seconds per tick (10x real time). */
+export const FAST_FORWARD_STEP_SECONDS = 1;
+export const FAST_FORWARD_TICK_MS = 100;
+
+/** Diameter of the fast-forward button, in dp. */
+export const FAST_FORWARD_BUTTON_SIZE = 24;

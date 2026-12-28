@@ -1,11 +1,13 @@
 import React from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useTranslation } from "react-i18next";
 import { useTheme } from "../../src/contexts/ThemeContext";
 import { useResponsive } from "../../src/hooks/useResponsive";
 import { formatTime } from "../../utils/liveMatchHelpers";
 import { MOBILE_LANDSCAPE_HEADER_RESERVED_HEIGHT } from "../../constants/liveMatchConstants";
 import { LandscapeToggleButton } from "./LandscapeToggleButton";
+import { FastForwardButton } from "./FastForwardButton";
 
 interface CollapsedMatchHeaderProps {
   myTeamName: string;
@@ -13,6 +15,10 @@ interface CollapsedMatchHeaderProps {
   opponentTeamName: string;
   opponentScore: number;
   timer: number;
+  isAdvancingClock: boolean;
+  onClockPress: () => void;
+  onFastForwardStart: () => void;
+  onFastForwardEnd: () => void;
   isRunning: boolean;
   showOpponentQuickScore: boolean;
   onToggleTimer: () => void;
@@ -21,6 +27,11 @@ interface CollapsedMatchHeaderProps {
   onOpenSubstitution: () => void;
   onExpand: () => void;
 }
+
+// Enlarges the tap area without reaching the play button right below
+const CLOCK_HIT_SLOP = { top: 8, bottom: 2, left: 8, right: 8 };
+
+const FAST_FORWARD_HIT_SLOP = { top: 2, bottom: 8, left: 2, right: 2 };
 
 /**
  * Mini barre de score affichée quand la barre de score complète (MatchHeader)
@@ -36,6 +47,10 @@ export function CollapsedMatchHeader({
   opponentTeamName,
   opponentScore,
   timer,
+  isAdvancingClock,
+  onClockPress,
+  onFastForwardStart,
+  onFastForwardEnd,
   isRunning,
   showOpponentQuickScore,
   onToggleTimer,
@@ -44,6 +59,7 @@ export function CollapsedMatchHeader({
   onOpenSubstitution,
   onExpand,
 }: CollapsedMatchHeaderProps) {
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const { isPortrait } = useResponsive();
   const surfaceColor = colors.surface;
@@ -64,6 +80,26 @@ export function CollapsedMatchHeader({
         size={14}
         color={isRunning ? colors.error : colors.onPrimary}
       />
+    </TouchableOpacity>
+  );
+
+  const fastForwardButton = (
+    <FastForwardButton
+      onHoldStart={onFastForwardStart}
+      onHoldEnd={onFastForwardEnd}
+      hitSlop={FAST_FORWARD_HIT_SLOP}
+    />
+  );
+
+  const clock = (
+    <TouchableOpacity
+      onPress={onClockPress}
+      hitSlop={CLOCK_HIT_SLOP}
+      accessibilityRole="button"
+      accessibilityLabel={t("clockAdvance.open")}
+      style={[styles.clock, { borderColor: isAdvancingClock ? colors.primary : borderColor }]}
+    >
+      <Text style={styles.timer}>{formatTime(timer)}</Text>
     </TouchableOpacity>
   );
 
@@ -119,7 +155,8 @@ export function CollapsedMatchHeader({
 
         <View style={styles.center}>
           {playButton}
-          <Text style={styles.timer}>{formatTime(timer)}</Text>
+          {fastForwardButton}
+          {clock}
           {nextPeriodButton}
         </View>
 
@@ -173,7 +210,7 @@ export function CollapsedMatchHeader({
         </View>
 
         <View style={styles.centerPortrait}>
-          <Text style={styles.timer}>{formatTime(timer)}</Text>
+          {clock}
         </View>
 
         <View style={styles.side}>
@@ -196,9 +233,10 @@ export function CollapsedMatchHeader({
           </TouchableOpacity>
         </View>
 
-        <View style={styles.centerPortrait}>
+        <View style={[styles.centerPortrait, styles.centerPortraitControls]}>
           <View style={styles.playWithNext}>
             {playButton}
+            {fastForwardButton}
             {nextPeriodButton}
           </View>
         </View>
@@ -257,7 +295,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    width: 56,
+    width: 66,
+  },
+  centerPortraitControls: {
+    width: 84,
   },
   playWithNext: {
     flexDirection: "row",
@@ -292,6 +333,12 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
+  },
+  clock: {
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
   },
   timer: {
     fontFamily: "monospace",

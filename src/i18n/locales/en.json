@@ -631,6 +631,15 @@
   "liveMatchHeader": {
     "substituteAbbr": "SUB"
   },
+  "clockAdvance": {
+    "hold": "Hold to fast-forward the clock",
+    "open": "Move the clock forward",
+    "addLabel": "Move forward by {{step}}",
+    "seconds": "{{value}} s",
+    "minutes": "{{value}} min",
+    "apply": "Apply the new time",
+    "cancel": "Cancel without changing the clock"
+  },
   "teamFoulDrawer": {
     "title": "TEAM FOULS"
   },

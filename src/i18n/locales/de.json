@@ -631,6 +631,15 @@
   "liveMatchHeader": {
     "substituteAbbr": "WECHSEL"
   },
+  "clockAdvance": {
+    "hold": "Gedrückt halten, um die Uhr vorzuspulen",
+    "open": "Spieluhr vorstellen",
+    "addLabel": "Um {{step}} vorstellen",
+    "seconds": "{{value}} s",
+    "minutes": "{{value}} min",
+    "apply": "Neue Zeit übernehmen",
+    "cancel": "Abbrechen, ohne die Uhr zu ändern"
+  },
   "teamFoulDrawer": {
     "title": "TEAMFOULS"
   },

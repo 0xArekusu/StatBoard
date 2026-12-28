@@ -87,6 +87,7 @@ import { MatchActionGrid, ActionData } from "../components/MatchActionGrid";
 import { CourtView, MatchHeader, MatchToolbar, ActionChainModal, FoulChainModal, FoulChainResult, ShotChainModal, ShotChainResult, MatchTutorialOverlay, TUTORIAL_SKIP_KEY } from "../components/LiveMatch";
 import { useMatchSync } from "../hooks/useMatchSync";
 import { useCollapsibleBar } from "../src/hooks/useCollapsibleBar";
+import { useClockAdvance } from "../hooks/useClockAdvance";
 import { useResponsive } from "../src/hooks/useResponsive";
 import {
   HistoryModal,
@@ -841,8 +842,23 @@ export default function LiveMatchScreen() {
     return () => backHandler.remove();
   }, []);
 
+  // Move the clock forward to catch up with the gym scoreboard
+  const clockAdvance = useClockAdvance({
+    timer,
+    isRunning,
+    setIsRunning,
+    onPause: saveMatchState,
+    onApply: (remainingSeconds) => {
+      setTimer(remainingSeconds);
+      // saveMatchState reads the ref, which only syncs after the next render
+      timerRef.current = remainingSeconds;
+      saveMatchState();
+    },
+  });
+
   // Toggle timer play/pause with automatic save on pause
   const toggleTimer = async () => {
+    clockAdvance.dismiss();
     if (isRunning) {
       // Pausing - save state immediately
       saveMatchState();
@@ -869,6 +885,7 @@ export default function LiveMatchScreen() {
   };
 
   const handleNextQuarter = () => {
+    clockAdvance.dismiss();
     setIsRunning(false);
 
     // Save current state before changing period
@@ -2319,10 +2336,10 @@ export default function LiveMatchScreen() {
       >
       <MatchHeader
         match={match}
-        timer={timer}
         quarter={quarter}
         maxPeriods={maxPeriods}
         isRunning={isRunning}
+        clockAdvance={clockAdvance}
         events={match.events || []}
         myTeamRoster={homeRoster}
         opponentRoster={opponentRoster}

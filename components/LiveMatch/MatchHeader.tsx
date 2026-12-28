@@ -1,11 +1,16 @@
 import React, { useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity, StyleProp, ViewStyle } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
 import { useTheme } from "../../src/contexts/ThemeContext";
 import { SLATE_COLORS } from "../../src/theme/colors";
 import { formatTime, getPeriodLabel } from "../../utils/liveMatchHelpers";
-import { TeamId, MatchEvent } from "../../constants/liveMatchConstants";
+import {
+  FAST_FORWARD_BUTTON_SIZE,
+  MatchEvent,
+  MOBILE_LANDSCAPE_HEADER_RESERVED_HEIGHT,
+  TeamId,
+} from "../../constants/liveMatchConstants";
 import { BREAKPOINTS } from "../../constants/breakpoints";
 import { useResponsive } from "../../src/hooks/useResponsive";
 import { Player } from "../../models/Player";
@@ -14,6 +19,12 @@ import { TeamFoulDrawer } from "./TeamFoulDrawer";
 import { TimeoutModal } from "./TimeoutModal";
 import { CollapsedMatchHeader } from "./CollapsedMatchHeader";
 import { LandscapeToggleButton } from "./LandscapeToggleButton";
+import { ClockAdvanceBar } from "./ClockAdvanceBar";
+import { FastForwardButton } from "./FastForwardButton";
+import type { ClockAdvanceControls } from "../../hooks/useClockAdvance";
+
+// Enlarges the tap area without covering more of the clock or the play button
+const FAST_FORWARD_HIT_SLOP = { top: 0, bottom: 10, left: 4, right: 14 };
 
 interface MatchHeaderProps {
   match: {
@@ -26,10 +37,10 @@ interface MatchHeaderProps {
     myTeamHandicap?: number;
     opponentHandicap?: number;
   };
-  timer: number;
   quarter: number;
   maxPeriods: number;
   isRunning: boolean;
+  clockAdvance: ClockAdvanceControls;
   events?: MatchEvent[];
   myTeamRoster?: Player[];
   opponentRoster?: Player[];
@@ -47,10 +58,10 @@ interface MatchHeaderProps {
 
 export function MatchHeader({
   match,
-  timer,
   quarter,
   maxPeriods,
   isRunning,
+  clockAdvance,
   events = [],
   myTeamRoster = [],
   opponentRoster = [],
@@ -70,6 +81,9 @@ export function MatchHeader({
 
   const [foulDrawerVisible, setFoulDrawerVisible] = useState(false);
   const [timeoutModalTeamId, setTimeoutModalTeamId] = useState<"HOME" | "AWAY" | null>(null);
+
+  // Tapping the clock again closes the row, like the cancel button
+  const handleClockPress = clockAdvance.isOpen ? clockAdvance.cancel : clockAdvance.open;
 
   const canCollapse = isMobileLandscape || isMobilePortrait;
 
@@ -211,23 +225,41 @@ export function MatchHeader({
     );
   };
 
+  const renderClockAdvanceBar = (style?: StyleProp<ViewStyle>) =>
+    clockAdvance.isOpen ? (
+      <ClockAdvanceBar
+        onAdd={clockAdvance.add}
+        onApply={clockAdvance.apply}
+        onCancel={clockAdvance.cancel}
+        style={style}
+      />
+    ) : null;
+
   // Repliée : mini bande avec l'essentiel (équipes, score, chrono, points adverses)
   if (canCollapse && !expanded) {
     return (
-      <CollapsedMatchHeader
-        myTeamName={match.myTeamName || t("liveMatchModals.myTeamFallback")}
-        myScore={amIHome ? match.scoreHome : match.scoreAway}
-        opponentTeamName={match.opponent || t("liveMatchModals.opponentFallback")}
-        opponentScore={amIHome ? match.scoreAway : match.scoreHome}
-        timer={timer}
-        isRunning={isRunning}
-        showOpponentQuickScore={!match.trackOpponentStats && !!onOpponentScoreSimple}
-        onToggleTimer={onToggleTimer}
-        onNextQuarter={onNextQuarter}
-        onOpponentScoreSimple={onOpponentScoreSimple}
-        onOpenSubstitution={onOpenSubstitution}
-        onExpand={() => onExpandedChange(true)}
-      />
+      <>
+        <CollapsedMatchHeader
+          myTeamName={match.myTeamName || t("liveMatchModals.myTeamFallback")}
+          myScore={amIHome ? match.scoreHome : match.scoreAway}
+          opponentTeamName={match.opponent || t("liveMatchModals.opponentFallback")}
+          opponentScore={amIHome ? match.scoreAway : match.scoreHome}
+          timer={clockAdvance.displayedTimer}
+          isAdvancingClock={clockAdvance.isOpen}
+          onClockPress={handleClockPress}
+          onFastForwardStart={clockAdvance.startHold}
+          onFastForwardEnd={clockAdvance.endHold}
+          isRunning={isRunning}
+          showOpponentQuickScore={!match.trackOpponentStats && !!onOpponentScoreSimple}
+          onToggleTimer={onToggleTimer}
+          onNextQuarter={onNextQuarter}
+          onOpponentScoreSimple={onOpponentScoreSimple}
+          onOpenSubstitution={onOpenSubstitution}
+          onExpand={() => onExpandedChange(true)}
+        />
+        {/* Landscape: float over the court, which must never resize */}
+        {renderClockAdvanceBar(isMobileLandscape && styles.clockAdvanceOverlay)}
+      </>
     );
   }
 
@@ -342,10 +374,14 @@ export function MatchHeader({
               )}
             </View>
 
-            <View
+            <TouchableOpacity
+              onPress={handleClockPress}
+              accessibilityRole="button"
+              accessibilityLabel={t("clockAdvance.open")}
               style={[
                 styles.timerDisplay,
                 { width: isNarrow ? 110 : isCompact ? 130 : 170 },
+                clockAdvance.isOpen && { borderColor: colors.primary },
               ]}
             >
               <Text
@@ -354,9 +390,9 @@ export function MatchHeader({
                   { fontSize: isNarrow ? 22 : isCompact ? 22 : 32 },
                 ]}
               >
-                {formatTime(timer)}
+                {formatTime(clockAdvance.displayedTimer)}
               </Text>
-            </View>
+            </TouchableOpacity>
 
             {/* Colonne droite — équipe AWAY */}
             <View style={[styles.sideColumn, isMobilePortrait && { minWidth: 28 }]}>
@@ -409,32 +445,43 @@ export function MatchHeader({
             </View>
           </View>
 
-          <TouchableOpacity
-            onPress={onToggleTimer}
-            style={[
-              styles.playButton,
-              {
-                backgroundColor: isRunning
-                  ? colors.button.playPaused
-                  : colors.primary,
-                borderColor: surfaceColor,
-                width: isCompact ? 32 : 40,
-                height: isCompact ? 32 : 40,
-                padding: isCompact ? 4 : 6,
-              },
-            ]}
-          >
-            <MaterialCommunityIcons
-              name={isRunning ? "pause" : "play"}
-              size={isCompact ? 16 : 20}
-              color={isRunning ? colors.error : colors.onPrimary}
+          {/* The spacer mirrors the fast-forward button to keep play centered */}
+          <View style={styles.playRow} pointerEvents="box-none">
+            <View style={styles.playRowSpacer} pointerEvents="none" />
+            <TouchableOpacity
+              onPress={onToggleTimer}
+              style={[
+                styles.playButton,
+                {
+                  backgroundColor: isRunning
+                    ? colors.button.playPaused
+                    : colors.primary,
+                  borderColor: surfaceColor,
+                  width: isCompact ? 32 : 40,
+                  height: isCompact ? 32 : 40,
+                  padding: isCompact ? 4 : 6,
+                },
+              ]}
+            >
+              <MaterialCommunityIcons
+                name={isRunning ? "pause" : "play"}
+                size={isCompact ? 16 : 20}
+                color={isRunning ? colors.error : colors.onPrimary}
+              />
+            </TouchableOpacity>
+            <FastForwardButton
+              onHoldStart={clockAdvance.startHold}
+              onHoldEnd={clockAdvance.endHold}
+              hitSlop={FAST_FORWARD_HIT_SLOP}
             />
-          </TouchableOpacity>
+          </View>
         </View>
 
         {/* RIGHT SIDE - Opponent when home, my team when away */}
         {renderTeamSection(!amIHome, false)}
       </View>
+
+      {renderClockAdvanceBar(styles.clockAdvanceInline)}
 
       <TeamFoulDrawer
         visible={foulDrawerVisible}
@@ -628,8 +675,18 @@ const styles = StyleSheet.create({
     color: "#dc2626",
     letterSpacing: 4,
   },
-  playButton: {
+  playRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    // Both buttons overlap the bottom edge of the clock
     marginTop: -12,
+    zIndex: 10,
+  },
+  playRowSpacer: {
+    width: FAST_FORWARD_BUTTON_SIZE,
+  },
+  playButton: {
     borderRadius: 999,
     borderWidth: 4,
     zIndex: 10,
@@ -642,6 +699,16 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 20,
+  },
+  clockAdvanceOverlay: {
+    position: "absolute",
+    top: MOBILE_LANDSCAPE_HEADER_RESERVED_HEIGHT,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+  },
+  clockAdvanceInline: {
+    borderBottomWidth: 0,
   },
   toggleButtonTop: {
     top: 4,
