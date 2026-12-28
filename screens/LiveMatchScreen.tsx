@@ -44,7 +44,6 @@ import { useAuth } from "../src/contexts/AuthContext";
 import { useClub } from "../src/contexts/ClubContext";
 import { MatchManager } from "../src/services/match/MatchManager";
 import { resolveMatchSponsors, MatchSponsor, getSponsorUris, parseMatchSponsors } from "../src/services/SponsorService";
-import { ActionQueue } from "../src/services/match/ActionQueue";
 import { AdminService } from "../services/AdminService";
 import { MatchRepository } from "../src/services/database/MatchRepository";
 import { ActionRepository } from "../src/services/database/ActionRepository";
@@ -129,7 +128,6 @@ export default function LiveMatchScreen() {
   // ========================================
   const [matchManager] = useState(() => new MatchManager());
   const [matchRepository] = useState(() => new MatchRepository());
-  const [actionQueue] = useState(() => new ActionQueue());
   const [currentMatchId, setCurrentMatchId] = useState<string | null>(null);
   const [actionCounter, setActionCounter] = useState(0);
   const [isLoadingMatch, setIsLoadingMatch] = useState(!!resumeMatchId);
