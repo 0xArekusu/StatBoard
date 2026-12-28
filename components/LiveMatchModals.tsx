@@ -963,9 +963,12 @@ export const FilterModal: React.FC<FilterModalProps> = ({
     const pmLabel = pm > 0 ? `+${pm}` : `${pm}`;
     const pmColor = pm > 0 ? '#4CAF50' : pm < 0 ? '#F44336' : (isSelected ? colors.onPrimary + '99' : textSecondary);
     // `activePlayers` est vide hors match en cours (consultation d'un match
-    // termine), auquel cas on n'affiche aucune pastille plutot que de mentir.
+    // termine), auquel cas aucun numero n'est mis en vert plutot que de mentir.
     const onCourtPlayerIds = activePlayers ?? [];
     const isOnCourt = onCourtPlayerIds.length > 0 && onCourtPlayerIds.includes(player.id);
+    // The badge turns white when selected, where the regular green is too pale
+    const onCourtColor = isSelected ? STATUS_COLORS.successLight : STATUS_COLORS.success;
+    const badgeTextColor = isSelected ? colors.primary : textSecondary;
     const playingTimeSeconds = playingTimeByPlayer.get(`MyTeam-${player.jerseyNumber}`);
     return (
       <TouchableOpacity
@@ -987,9 +990,13 @@ export const FilterModal: React.FC<FilterModalProps> = ({
         ]}
       >
         <View
+          accessibilityLabel={
+            isOnCourt ? `${player.jerseyNumber}, ${t('filterModal.onCourt')}` : undefined
+          }
           style={[
             styles.playerFilterBadge,
             { backgroundColor: isSelected ? colors.onPrimary : colors.surface },
+            isOnCourt && { borderWidth: 2, borderColor: onCourtColor },
             isMobileCompact && {
               width: sizes.iconMd,
               height: sizes.iconMd,
@@ -1001,7 +1008,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
             style={[
               styles.playerFilterBadgeText,
               {
-                color: isSelected ? colors.primary : textSecondary,
+                color: isOnCourt ? onCourtColor : badgeTextColor,
                 fontSize: font.sm,
               },
             ]}
@@ -1010,27 +1017,19 @@ export const FilterModal: React.FC<FilterModalProps> = ({
           </Text>
         </View>
         <View style={{ flexDirection: 'column', flexShrink: 1 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            {isOnCourt && (
-              <View
-                accessibilityLabel={t('filterModal.onCourt')}
-                style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#4CAF50' }}
-              />
-            )}
-            <Text
-              style={[
-                styles.playerFilterName,
-                {
-                  color: isSelected ? colors.onPrimary : textPrimary,
-                  fontSize: font.xs,
-                  fontWeight: isOnCourt ? '700' : '400',
-                },
-              ]}
-              numberOfLines={1}
-            >
-              {player.name}
-            </Text>
-          </View>
+          <Text
+            style={[
+              styles.playerFilterName,
+              {
+                color: isSelected ? colors.onPrimary : textPrimary,
+                fontSize: font.xs,
+                fontWeight: isOnCourt ? '700' : '400',
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {player.name}
+          </Text>
           <Text style={{ color: pmColor, fontSize: font.xs - 1, fontWeight: '700' }}>
             +/- {pmLabel}
             {playingTimeSeconds !== undefined ? `  ·  ${formatPlayingTime(playingTimeSeconds)}` : ''}
