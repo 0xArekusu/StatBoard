@@ -9,7 +9,7 @@
  * - Batch processing: Writes multiple actions in single transaction
  * - Auto-processing: Timer triggers every 3 seconds if queue has items
  * - Immediate processing: Triggers when batch size (10) is reached
- * - Retry logic: 3 attempts with 1-second delay between retries
+ * - Retry logic: 3 retries with 1-second delay; failed actions are kept in the queue
  *
  * Observer Pattern:
  * - Components can subscribe to success/error events
@@ -40,6 +40,8 @@ export class ActionQueue {
   private observers: ActionObserver[] = [];
   private processingTimer: NodeJS.Timeout | null = null;
   private isProcessing = false;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private pendingRetryCount = 0;
 
   // Configuration
   private readonly BATCH_SIZE = 10; // Process in batches of 10 actions
@@ -110,7 +112,8 @@ export class ActionQueue {
    * Used when batch size is reached or manual flush needed
    */
   async processQueueImmediate(): Promise<void> {
-    if (this.isProcessing || this.queue.length === 0) {
+    // A scheduled retry owns the queue until it runs
+    if (this.isProcessing || this.retryTimer || this.queue.length === 0) {
       return;
     }
 
@@ -132,7 +135,10 @@ export class ActionQueue {
       this.processingTimer = null;
     }
 
-    await this.processQueue();
+    // Run a pending retry now instead of waiting for it
+    const retryCount = this.cancelRetry();
+
+    await this.processQueue(retryCount);
   }
 
   /**
@@ -149,7 +155,7 @@ export class ActionQueue {
    */
   private startProcessingTimer(): void {
     this.processingTimer = setInterval(() => {
-      if (this.queue.length > 0) {
+      if (this.queue.length > 0 && !this.retryTimer) {
         logInfo('ActionQueue', '⏰ Auto-processing timer triggered', {
           queueSize: this.queue.length
         });
@@ -160,7 +166,8 @@ export class ActionQueue {
 
   /**
    * Process all queued actions with retry logic
-   * Empties queue immediately to avoid duplicates
+   * Empties queue immediately to avoid duplicates; on failure, the actions not
+   * yet written go back to the head of the queue
    * Retries up to MAX_RETRY_ATTEMPTS times on failure
    */
   private async processQueue(retryCount = 0): Promise<void> {
@@ -170,11 +177,13 @@ export class ActionQueue {
 
     this.isProcessing = true;
 
-    try {
-      // Take all elements from the queue
-      const actionsToProcess = [...this.queue];
-      this.queue = []; // Empty queue immediately to prevent duplicates
+    // Take all elements from the queue. Emptying it now lets new actions
+    // accumulate while this run is in flight without being written twice.
+    const actionsToProcess = [...this.queue];
+    this.queue = [];
+    let totalProcessed = 0;
 
+    try {
       logInfo('ActionQueue', `🔄 Processing ${actionsToProcess.length} actions`, {
         retryAttempt: retryCount,
         totalActions: actionsToProcess.length
@@ -182,7 +191,6 @@ export class ActionQueue {
 
       // Process in batches
       const batches = this.createBatches(actionsToProcess, this.BATCH_SIZE);
-      let totalProcessed = 0;
 
       for (const batch of batches) {
         await this.repository.createBatch(batch);
@@ -203,26 +211,61 @@ export class ActionQueue {
         error: error instanceof Error ? error.message : error
       });
 
+      // Put the actions that were not written back at the head of the queue,
+      // ahead of any action enqueued meanwhile, so nothing is lost and the
+      // order is kept. Batches already written are not re-sent.
+      const unprocessed = actionsToProcess.slice(totalProcessed);
+      this.queue = [...unprocessed, ...this.queue];
+
       // Retry logic
       if (retryCount < this.MAX_RETRY_ATTEMPTS) {
         logWarn('ActionQueue', `🔄 Retrying in 1 second... (attempt ${retryCount + 2})`, {
           nextAttempt: retryCount + 2,
           maxAttempts: this.MAX_RETRY_ATTEMPTS
         });
-        setTimeout(() => {
-          this.processQueue(retryCount + 1);
-        }, 1000);
+        this.scheduleRetry(retryCount + 1);
       } else {
-        // Final failure - notify observers
+        // Final failure - notify observers. The actions stay in the queue and
+        // the auto-processing timer will try them again later.
         this.notifyObservers('error', 0, error as Error);
-        logError('ActionQueue', '❌ Max retry attempts reached - actions lost', {
+        logError('ActionQueue', '❌ Max retry attempts reached - actions kept in queue', {
           maxAttempts: this.MAX_RETRY_ATTEMPTS,
+          pendingActions: this.queue.length,
           error: error instanceof Error ? error.message : error
         });
       }
     } finally {
       this.isProcessing = false;
     }
+  }
+
+  /**
+   * Schedule a retry of the queue after 1 second
+   * While it is pending, the timer and immediate processing leave the queue alone
+   * so the retry count is not reset
+   */
+  private scheduleRetry(retryCount: number): void {
+    this.pendingRetryCount = retryCount;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.pendingRetryCount = 0;
+      this.processQueue(retryCount);
+    }, 1000);
+  }
+
+  /**
+   * Cancel a pending retry, if any
+   * Returns the retry count it would have used (0 if none was pending)
+   */
+  private cancelRetry(): number {
+    if (!this.retryTimer) {
+      return 0;
+    }
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    const retryCount = this.pendingRetryCount;
+    this.pendingRetryCount = 0;
+    return retryCount;
   }
 
   /**
@@ -271,6 +314,7 @@ export class ActionQueue {
       clearInterval(this.processingTimer);
       this.processingTimer = null;
     }
+    this.cancelRetry();
     this.observers = [];
     this.queue = [];
   }
